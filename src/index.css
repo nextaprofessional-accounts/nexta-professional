@@ -1,0 +1,217 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Manrope", system-ui, -apple-system, sans-serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* ============================================================================
+ * Theme Tokens (Default: Emerald Ledger)
+ * Semantic surface, sidebar, and primary accent scales mapped cleanly via CSS
+ * variables. Dark mode uses proper Tailwind v4 dark:* pairs without !important
+ * inversion hacks.
+ * ========================================================================== */
+:root,
+:root[data-theme="emerald-ledger"] {
+  --app-canvas: #f4f3ee;
+  --app-header-bg: rgba(255, 255, 255, 0.92);
+  --app-sidebar-bg: #0f241d;
+  --app-sidebar-surface: #163128;
+  --app-sidebar-hover: rgba(255, 255, 255, 0.08);
+  --app-sidebar-border: rgba(255, 255, 255, 0.1);
+  --app-sidebar-text: #f3f7f5;
+  --app-sidebar-muted: #9eb9ae;
+  --app-sidebar-active-bg: rgba(16, 185, 129, 0.18);
+  --app-sidebar-active-text: #a7f3d0;
+  --app-sidebar-active-icon: #34d399;
+  --app-brand-mark: #059669;
+  --app-outline: #047857;
+  --app-scrollbar-thumb: #c8c4ba;
+  --app-scrollbar-hover: #9c978b;
+
+  /* Map primary blue accent utility scale to Deep Forest Emerald */
+  --color-blue-50: #ecfdf5;
+  --color-blue-100: #d1fae5;
+  --color-blue-200: #a7f3d0;
+  --color-blue-300: #6ee7b7;
+  --color-blue-400: #34d399;
+  --color-blue-500: #059669;
+  --color-blue-600: #047857;
+  --color-blue-700: #065f46;
+  --color-blue-800: #064e3b;
+  --color-blue-900: #022c22;
+}
+
+:root[data-theme="midnight-obsidian"] {
+  --app-canvas: #0c121e;
+  --app-header-bg: rgba(15, 23, 38, 0.92);
+  --app-sidebar-bg: #080d16;
+  --app-sidebar-surface: #111927;
+  --app-sidebar-hover: rgba(255, 255, 255, 0.07);
+  --app-sidebar-border: rgba(148, 163, 184, 0.14);
+  --app-sidebar-text: #f1f5f9;
+  --app-sidebar-muted: #94a3b8;
+  --app-sidebar-active-bg: rgba(20, 184, 166, 0.16);
+  --app-sidebar-active-text: #5eead4;
+  --app-sidebar-active-icon: #2dd4bf;
+  --app-brand-mark: #0d9488;
+  --app-outline: #14b8a6;
+  --app-scrollbar-thumb: #334155;
+  --app-scrollbar-hover: #475569;
+
+  /* Map primary accent utility scale to Luminous Teal optimized for dark surfaces */
+  --color-blue-50: rgba(20, 184, 166, 0.14);
+  --color-blue-100: rgba(20, 184, 166, 0.22);
+  --color-blue-200: rgba(45, 212, 191, 0.32);
+  --color-blue-300: #5eead4;
+  --color-blue-400: #2dd4bf;
+  --color-blue-500: #14b8a6;
+  --color-blue-600: #0f766e;
+  --color-blue-700: #115e59;
+  --color-blue-800: #134e4a;
+  --color-blue-900: #134e4a;
+}
+
+:root[data-theme="sovereign-indigo"] {
+  --app-canvas: #f4f5fa;
+  --app-header-bg: rgba(255, 255, 255, 0.92);
+  --app-sidebar-bg: #17153b;
+  --app-sidebar-surface: #221f54;
+  --app-sidebar-hover: rgba(255, 255, 255, 0.08);
+  --app-sidebar-border: rgba(255, 255, 255, 0.11);
+  --app-sidebar-text: #f4f4ff;
+  --app-sidebar-muted: #a9a7d4;
+  --app-sidebar-active-bg: rgba(129, 140, 248, 0.2);
+  --app-sidebar-active-text: #e0e7ff;
+  --app-sidebar-active-icon: #a5b4fc;
+  --app-brand-mark: #4f46e5;
+  --app-outline: #4338ca;
+  --app-scrollbar-thumb: #c7cde0;
+  --app-scrollbar-hover: #94a3b8;
+
+  /* Map primary accent utility scale to Sovereign Indigo */
+  --color-blue-50: #eef2ff;
+  --color-blue-100: #e0e7ff;
+  --color-blue-200: #c7d2fe;
+  --color-blue-300: #a5b4fc;
+  --color-blue-400: #818cf8;
+  --color-blue-500: #4f46e5;
+  --color-blue-600: #4338ca;
+  --color-blue-700: #3730a3;
+  --color-blue-800: #312e81;
+  --color-blue-900: #1e1b4b;
+}
+
+:root[data-theme="heritage-bronze"] {
+  --app-canvas: #f6f3ee;
+  --app-header-bg: rgba(255, 253, 249, 0.94);
+  --app-sidebar-bg: #1c1815;
+  --app-sidebar-surface: #29231f;
+  --app-sidebar-hover: rgba(255, 255, 255, 0.08);
+  --app-sidebar-border: rgba(255, 255, 255, 0.1);
+  --app-sidebar-text: #faf7f2;
+  --app-sidebar-muted: #b8afa4;
+  --app-sidebar-active-bg: rgba(217, 119, 6, 0.2);
+  --app-sidebar-active-text: #fde68a;
+  --app-sidebar-active-icon: #f59e0b;
+  --app-brand-mark: #b45309;
+  --app-outline: #b45309;
+  --app-scrollbar-thumb: #d1c7b8;
+  --app-scrollbar-hover: #a89c8a;
+
+  /* Map primary accent utility scale to Burnished Bronze */
+  --color-blue-50: #fffbeb;
+  --color-blue-100: #fef3c7;
+  --color-blue-200: #fde68a;
+  --color-blue-300: #fcd34d;
+  --color-blue-400: #fbbf24;
+  --color-blue-500: #d97706;
+  --color-blue-600: #b45309;
+  --color-blue-700: #92400e;
+  --color-blue-800: #78350f;
+  --color-blue-900: #451a03;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    font-size: 15px;
+    line-height: 1.55;
+    color: #1e293b;
+    background-color: var(--app-canvas);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  html.dark {
+    color: #e2e8f0;
+    letter-spacing: 0.005em;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  button, select, input, textarea {
+    outline-color: var(--app-outline);
+  }
+
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Comfortable, theme-aware scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--app-scrollbar-thumb);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--app-scrollbar-hover);
+}
+
+@media print {
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+  aside, header, nav, button {
+    display: none !important;
+  }
+  body, html {
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+  .printable-invoice-sheet {
+    border: none !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
