@@ -1,0 +1,701 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'nextaprofessional@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    // --- Validation Blueprints (Pillar 2) ---
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        data.role in ['admin', 'manager', 'staff'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStaffMember(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'designation', 'department', 'baseSalary', 'hourlyRate', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'ownerId', 'name', 'designation', 'department', 'avatarUrl', 'baseSalary', 'hourlyRate', 'status', 'currentSiteId', 'currentLat', 'currentLng', 'lastCheckInAt', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.ownerId) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.designation is string && data.designation.size() >= 1 && data.designation.size() <= 100 &&
+        data.department is string && data.department.size() >= 1 && data.department.size() <= 80 &&
+        (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 500)) &&
+        data.baseSalary is number && data.baseSalary >= 0 && data.baseSalary <= 10000000 &&
+        data.hourlyRate is number && data.hourlyRate >= 0 && data.hourlyRate <= 100000 &&
+        data.status in ['on-site', 'in-transit', 'remote', 'off-duty'] &&
+        (!('currentSiteId' in data) || (data.currentSiteId is string && data.currentSiteId.size() <= 128)) &&
+        (!('currentLat' in data) || (data.currentLat is number && data.currentLat >= -90 && data.currentLat <= 90)) &&
+        (!('currentLng' in data) || (data.currentLng is number && data.currentLng >= -180 && data.currentLng <= 180)) &&
+        (!('lastCheckInAt' in data) || (data.lastCheckInAt is string && data.lastCheckInAt.size() <= 64)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidClientSite(data) {
+      return data.keys().hasAll(['id', 'name', 'siteCode', 'workCategory', 'city', 'address', 'lat', 'lng', 'geofenceRadiusMeters', 'managerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'name', 'siteCode', 'workCategory', 'city', 'address', 'lat', 'lng', 'geofenceRadiusMeters', 'managerId', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.siteCode is string && data.siteCode.size() >= 2 && data.siteCode.size() <= 32 &&
+        data.workCategory is string && data.workCategory.size() >= 1 && data.workCategory.size() <= 80 &&
+        data.city is string && data.city.size() >= 1 && data.city.size() <= 80 &&
+        data.address is string && data.address.size() >= 1 && data.address.size() <= 240 &&
+        data.lat is number && data.lat >= -90 && data.lat <= 90 &&
+        data.lng is number && data.lng >= -180 && data.lng <= 180 &&
+        data.geofenceRadiusMeters is number && data.geofenceRadiusMeters >= 25 && data.geofenceRadiusMeters <= 10000 &&
+        isValidId(data.managerId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAccountingTask(data) {
+      return data.keys().hasAll(['id', 'title', 'clientId', 'clientName', 'workType', 'assigneeId', 'assigneeUid', 'assigneeName', 'status', 'progress', 'priority', 'estimatedHours', 'loggedHours', 'qualityScore', 'dueDate', 'managerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'title', 'clientId', 'clientName', 'workType', 'assigneeId', 'assigneeUid', 'assigneeName', 'status', 'progress', 'priority', 'estimatedHours', 'loggedHours', 'qualityScore', 'dueDate', 'managerId', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 160 &&
+        isValidId(data.clientId) &&
+        data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 120 &&
+        data.workType in ['GST & Tax Filing', 'Statutory Audit', 'Bookkeeping & Ledger', 'Payroll Reconciliation', 'MIS & Advisory'] &&
+        isValidId(data.assigneeId) &&
+        isValidId(data.assigneeUid) &&
+        data.assigneeName is string && data.assigneeName.size() >= 1 && data.assigneeName.size() <= 100 &&
+        data.status in ['todo', 'in_progress', 'review', 'completed'] &&
+        data.progress is number && data.progress >= 0 && data.progress <= 100 &&
+        data.priority in ['high', 'medium', 'low'] &&
+        data.estimatedHours is number && data.estimatedHours >= 0 && data.estimatedHours <= 500 &&
+        data.loggedHours is number && data.loggedHours >= 0 && data.loggedHours <= 500 &&
+        data.qualityScore is number && data.qualityScore >= 0 && data.qualityScore <= 100 &&
+        data.dueDate is string && data.dueDate.size() >= 4 && data.dueDate.size() <= 32 &&
+        isValidId(data.managerId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDutyLog(data) {
+      return data.keys().hasAll(['id', 'staffId', 'staffUid', 'staffName', 'clientId', 'clientName', 'workDate', 'checkInTime', 'hoursWorked', 'lat', 'lng', 'geofenceVerified', 'distanceMeters', 'managerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'staffId', 'staffUid', 'staffName', 'clientId', 'clientName', 'workDate', 'checkInTime', 'checkOutTime', 'hoursWorked', 'lat', 'lng', 'geofenceVerified', 'distanceMeters', 'notes', 'managerId', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.staffId) &&
+        isValidId(data.staffUid) &&
+        data.staffName is string && data.staffName.size() >= 1 && data.staffName.size() <= 100 &&
+        isValidId(data.clientId) &&
+        data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 120 &&
+        data.workDate is string && data.workDate.size() >= 4 && data.workDate.size() <= 16 &&
+        data.checkInTime is string && data.checkInTime.size() >= 3 && data.checkInTime.size() <= 16 &&
+        (!('checkOutTime' in data) || (data.checkOutTime is string && data.checkOutTime.size() <= 16)) &&
+        data.hoursWorked is number && data.hoursWorked >= 0 && data.hoursWorked <= 24 &&
+        data.lat is number && data.lat >= -90 && data.lat <= 90 &&
+        data.lng is number && data.lng >= -180 && data.lng <= 180 &&
+        data.geofenceVerified is bool &&
+        data.distanceMeters is number && data.distanceMeters >= 0 && data.distanceMeters <= 1000000 &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 300)) &&
+        isValidId(data.managerId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['id', 'recipientUid', 'title', 'message', 'category', 'isRead', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'recipientUid', 'title', 'message', 'category', 'isRead', 'relatedSite', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.recipientUid) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 320 &&
+        data.category in ['gps_checkin', 'task_update', 'reallocation', 'payroll', 'finance'] &&
+        data.isRead is bool &&
+        (!('relatedSite' in data) || (data.relatedSite is string && data.relatedSite.size() <= 120)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPayrollPolicy(data) {
+      return data.keys().hasAll(['id', 'monthKey', 'overtimeThresholdHours', 'overtimeMultiplier', 'multiSiteAllowancePerSite', 'bonusTierHighPct', 'bonusTierMidPct', 'managerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'monthKey', 'overtimeThresholdHours', 'overtimeMultiplier', 'multiSiteAllowancePerSite', 'bonusTierHighPct', 'bonusTierMidPct', 'managerId', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.monthKey is string && data.monthKey.size() >= 4 && data.monthKey.size() <= 16 &&
+        data.overtimeThresholdHours is number && data.overtimeThresholdHours >= 10 && data.overtimeThresholdHours <= 300 &&
+        data.overtimeMultiplier is number && data.overtimeMultiplier >= 1 && data.overtimeMultiplier <= 3 &&
+        data.multiSiteAllowancePerSite is number && data.multiSiteAllowancePerSite >= 0 && data.multiSiteAllowancePerSite <= 10000 &&
+        data.bonusTierHighPct is number && data.bonusTierHighPct >= 0 && data.bonusTierHighPct <= 50 &&
+        data.bonusTierMidPct is number && data.bonusTierMidPct >= 0 && data.bonusTierMidPct <= 50 &&
+        isValidId(data.managerId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidClientInvoice(data) {
+      return data.keys().hasAll(['id', 'invoiceNumber', 'clientId', 'clientName', 'billingMonth', 'workScope', 'billableHours', 'subtotal', 'gstRatePct', 'gstAmount', 'tdsRatePct', 'tdsAmount', 'totalAmount', 'netReceivable', 'status', 'issueDate', 'dueDate', 'paidDate', 'managerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'invoiceNumber', 'clientId', 'clientName', 'billingMonth', 'workScope', 'billableHours', 'subtotal', 'gstRatePct', 'gstAmount', 'tdsRatePct', 'tdsAmount', 'totalAmount', 'netReceivable', 'status', 'issueDate', 'dueDate', 'paidDate', 'managerId', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.invoiceNumber is string && data.invoiceNumber.size() >= 3 && data.invoiceNumber.size() <= 40 &&
+        isValidId(data.clientId) &&
+        data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 120 &&
+        data.billingMonth is string && data.billingMonth.size() >= 4 && data.billingMonth.size() <= 16 &&
+        data.workScope is string && data.workScope.size() >= 2 && data.workScope.size() <= 160 &&
+        data.billableHours is number && data.billableHours >= 0 && data.billableHours <= 5000 &&
+        data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 100000000 &&
+        data.gstRatePct is number && data.gstRatePct >= 0 && data.gstRatePct <= 28 &&
+        data.gstAmount is number && data.gstAmount >= 0 && data.gstAmount <= 30000000 &&
+        data.tdsRatePct is number && data.tdsRatePct >= 0 && data.tdsRatePct <= 30 &&
+        data.tdsAmount is number && data.tdsAmount >= 0 && data.tdsAmount <= 30000000 &&
+        data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 130000000 &&
+        data.netReceivable is number && data.netReceivable >= 0 && data.netReceivable <= 130000000 &&
+        data.status in ['draft', 'sent', 'paid', 'overdue'] &&
+        data.issueDate is string && data.issueDate.size() >= 4 && data.issueDate.size() <= 16 &&
+        data.dueDate is string && data.dueDate.size() >= 4 && data.dueDate.size() <= 16 &&
+        data.paidDate is string && data.paidDate.size() <= 16 &&
+        isValidId(data.managerId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFinanceExpense(data) {
+      return data.keys().hasAll(['id', 'title', 'category', 'staffId', 'staffName', 'clientId', 'clientName', 'expenseDate', 'amount', 'gstItcAmount', 'reimbursable', 'status', 'managerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'title', 'category', 'staffId', 'staffName', 'clientId', 'clientName', 'expenseDate', 'amount', 'gstItcAmount', 'reimbursable', 'status', 'notes', 'managerId', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 140 &&
+        data.category in ['Site Travel', 'Audit Software', 'Statutory & Filing', 'Client Reimbursement', 'Office Ops'] &&
+        isValidId(data.staffId) &&
+        data.staffName is string && data.staffName.size() >= 1 && data.staffName.size() <= 100 &&
+        isValidId(data.clientId) &&
+        data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 120 &&
+        data.expenseDate is string && data.expenseDate.size() >= 4 && data.expenseDate.size() <= 16 &&
+        data.amount is number && data.amount > 0 && data.amount <= 50000000 &&
+        data.gstItcAmount is number && data.gstItcAmount >= 0 && data.gstItcAmount <= 15000000 &&
+        data.reimbursable is bool &&
+        data.status in ['pending', 'approved', 'reimbursed', 'rejected'] &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 300)) &&
+        isValidId(data.managerId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidJournalEntry(data) {
+      return data.keys().hasAll(['id', 'voucherNumber', 'entryDate', 'narration', 'debitAccountCode', 'debitAccountName', 'creditAccountCode', 'creditAccountName', 'amount', 'referenceType', 'clientId', 'clientName', 'status', 'managerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'voucherNumber', 'entryDate', 'narration', 'debitAccountCode', 'debitAccountName', 'creditAccountCode', 'creditAccountName', 'amount', 'referenceType', 'clientId', 'clientName', 'status', 'managerId', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.voucherNumber is string && data.voucherNumber.size() >= 3 && data.voucherNumber.size() <= 40 &&
+        data.entryDate is string && data.entryDate.size() >= 4 && data.entryDate.size() <= 16 &&
+        data.narration is string && data.narration.size() >= 2 && data.narration.size() <= 240 &&
+        data.debitAccountCode is string && data.debitAccountCode.size() >= 4 && data.debitAccountCode.size() <= 8 &&
+        data.debitAccountName is string && data.debitAccountName.size() >= 2 && data.debitAccountName.size() <= 120 &&
+        data.creditAccountCode is string && data.creditAccountCode.size() >= 4 && data.creditAccountCode.size() <= 8 &&
+        data.creditAccountName is string && data.creditAccountName.size() >= 2 && data.creditAccountName.size() <= 120 &&
+        data.debitAccountCode != data.creditAccountCode &&
+        data.amount is number && data.amount > 0 && data.amount <= 500000000 &&
+        data.referenceType in ['manual', 'invoice', 'payment', 'expense', 'payroll', 'tax'] &&
+        isValidId(data.clientId) &&
+        data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 120 &&
+        data.status in ['posted', 'reversed'] &&
+        isValidId(data.managerId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBankTransaction(data) {
+      return data.keys().hasAll(['id', 'accountId', 'accountName', 'txDate', 'txType', 'amount', 'counterparty', 'category', 'paymentMode', 'referenceNumber', 'reconciled', 'managerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'accountId', 'accountName', 'txDate', 'txType', 'amount', 'counterparty', 'category', 'paymentMode', 'referenceNumber', 'reconciled', 'notes', 'managerId', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.accountId in ['bank_hdfc', 'bank_icici', 'cash_petty'] &&
+        data.accountName is string && data.accountName.size() >= 2 && data.accountName.size() <= 100 &&
+        data.txDate is string && data.txDate.size() >= 4 && data.txDate.size() <= 16 &&
+        data.txType in ['credit', 'debit'] &&
+        data.amount is number && data.amount > 0 && data.amount <= 500000000 &&
+        data.counterparty is string && data.counterparty.size() >= 2 && data.counterparty.size() <= 120 &&
+        data.category is string && data.category.size() >= 2 && data.category.size() <= 80 &&
+        data.paymentMode in ['NEFT', 'RTGS', 'UPI', 'Challan', 'Cash'] &&
+        data.referenceNumber is string && data.referenceNumber.size() >= 2 && data.referenceNumber.size() <= 64 &&
+        data.reconciled is bool &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 300)) &&
+        isValidId(data.managerId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidClientBudget(data) {
+      return data.keys().hasAll(['id', 'clientId', 'monthlyFeeTarget', 'budgetedHours', 'managerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'clientId', 'monthlyFeeTarget', 'budgetedHours', 'managerId', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.clientId) &&
+        data.monthlyFeeTarget is number && data.monthlyFeeTarget >= 0 && data.monthlyFeeTarget <= 100000000 &&
+        data.budgetedHours is number && data.budgetedHours >= 0 && data.budgetedHours <= 5000 &&
+        isValidId(data.managerId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidInvoiceTemplate(data) {
+      return data.keys().hasAll([
+          'id', 'managerId', 'layout', 'accentColor', 'logoDataUrl', 'logoSize',
+          'companyName', 'tagline', 'address', 'cityStatePin', 'phone', 'email',
+          'website', 'gstin', 'pan', 'stateCode', 'placeOfSupply', 'invoiceTitle',
+          'invoicePrefix', 'sacCode', 'bankBeneficiary', 'bankName',
+          'bankAccountNumber', 'bankIfsc', 'upiId', 'paymentTerms', 'footerNote',
+          'signatoryName', 'signatoryTitle', 'showLogo', 'showGstinPan',
+          'showBankDetails', 'showHoursColumn', 'showTdsBreakdown', 'showSignatory',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'managerId', 'layout', 'accentColor', 'logoDataUrl', 'logoSize',
+          'companyName', 'tagline', 'address', 'cityStatePin', 'phone', 'email',
+          'website', 'gstin', 'pan', 'stateCode', 'placeOfSupply', 'invoiceTitle',
+          'invoicePrefix', 'sacCode', 'bankBeneficiary', 'bankName',
+          'bankAccountNumber', 'bankIfsc', 'upiId', 'paymentTerms', 'footerNote',
+          'signatoryName', 'signatoryTitle', 'showLogo', 'showGstinPan',
+          'showBankDetails', 'showHoursColumn', 'showTdsBreakdown', 'showSignatory',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.managerId) &&
+        data.layout in ['classic', 'modern', 'minimal'] &&
+        data.accentColor is string && data.accentColor.size() == 7 && data.accentColor.matches('^#[0-9A-Fa-f]{6}$') &&
+        data.logoDataUrl is string && data.logoDataUrl.size() <= 160000 &&
+        data.logoSize in ['sm', 'md', 'lg'] &&
+        data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 120 &&
+        data.tagline is string && data.tagline.size() <= 140 &&
+        data.address is string && data.address.size() <= 260 &&
+        data.cityStatePin is string && data.cityStatePin.size() <= 120 &&
+        data.phone is string && data.phone.size() <= 40 &&
+        data.email is string && data.email.size() <= 120 &&
+        data.website is string && data.website.size() <= 120 &&
+        data.gstin is string && data.gstin.size() <= 32 &&
+        data.pan is string && data.pan.size() <= 24 &&
+        data.stateCode is string && data.stateCode.size() <= 40 &&
+        data.placeOfSupply is string && data.placeOfSupply.size() <= 80 &&
+        data.invoiceTitle is string && data.invoiceTitle.size() >= 1 && data.invoiceTitle.size() <= 60 &&
+        data.invoicePrefix is string && data.invoicePrefix.size() >= 2 && data.invoicePrefix.size() <= 12 &&
+        data.sacCode is string && data.sacCode.size() >= 1 && data.sacCode.size() <= 16 &&
+        data.bankBeneficiary is string && data.bankBeneficiary.size() <= 120 &&
+        data.bankName is string && data.bankName.size() <= 140 &&
+        data.bankAccountNumber is string && data.bankAccountNumber.size() <= 40 &&
+        data.bankIfsc is string && data.bankIfsc.size() <= 24 &&
+        data.upiId is string && data.upiId.size() <= 80 &&
+        data.paymentTerms is string && data.paymentTerms.size() <= 420 &&
+        data.footerNote is string && data.footerNote.size() <= 240 &&
+        data.signatoryName is string && data.signatoryName.size() <= 100 &&
+        data.signatoryTitle is string && data.signatoryTitle.size() <= 100 &&
+        data.showLogo is bool &&
+        data.showGstinPan is bool &&
+        data.showBankDetails is bool &&
+        data.showHoursColumn is bool &&
+        data.showTdsBreakdown is bool &&
+        data.showSignatory is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isBootstrappedAdmin();
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().uid == userId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || incoming().role == 'staff');
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            isOwner(userId) &&
+            incoming().role == existing().role &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list: if isBootstrappedAdmin();
+      allow create: if isValidId(adminId) && isBootstrappedAdmin() && isValidUserProfile(incoming()) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(adminId) && isBootstrappedAdmin() && isValidUserProfile(incoming()) && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+      allow delete: if isValidId(adminId) && isBootstrappedAdmin();
+    }
+
+    match /staff/{staffId} {
+      allow get: if isValidId(staffId) && (isAdmin() || (isVerifiedUser() && existing().ownerId == request.auth.uid));
+      allow list: if isVerifiedUser() && (isBootstrappedAdmin() || existing().ownerId == request.auth.uid);
+      allow create: if isVerifiedUser() &&
+        isValidId(staffId) &&
+        isValidStaffMember(incoming()) &&
+        incoming().id == staffId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || incoming().ownerId == request.auth.uid);
+      allow update: if isVerifiedUser() &&
+        isValidId(staffId) &&
+        isValidStaffMember(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            existing().ownerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'designation', 'department', 'avatarUrl', 'baseSalary', 'hourlyRate', 'status', 'currentSiteId', 'currentLat', 'currentLng', 'lastCheckInAt', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(staffId) && (isAdmin() || (isVerifiedUser() && existing().ownerId == request.auth.uid));
+    }
+
+    match /clients/{clientId} {
+      allow get: if isValidId(clientId) && (isAdmin() || existing().managerId == request.auth.uid);
+      allow list: if isVerifiedUser() && (isBootstrappedAdmin() || existing().managerId == request.auth.uid);
+      allow create: if isVerifiedUser() &&
+        isValidId(clientId) &&
+        isValidClientSite(incoming()) &&
+        incoming().id == clientId &&
+        incoming().managerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(clientId) &&
+        isValidClientSite(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().managerId == existing().managerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            existing().managerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'siteCode', 'workCategory', 'city', 'address', 'lat', 'lng', 'geofenceRadiusMeters', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(clientId) && (isAdmin() || existing().managerId == request.auth.uid);
+    }
+
+    match /tasks/{taskId} {
+      allow get: if isValidId(taskId) && (isAdmin() || existing().assigneeUid == request.auth.uid || existing().managerId == request.auth.uid);
+      allow list: if isVerifiedUser() && (isBootstrappedAdmin() || existing().assigneeUid == request.auth.uid || existing().managerId == request.auth.uid);
+      allow create: if isVerifiedUser() &&
+        isValidId(taskId) &&
+        isValidAccountingTask(incoming()) &&
+        incoming().id == taskId &&
+        incoming().managerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/clients/$(incoming().clientId)) &&
+        exists(/databases/$(database)/documents/staff/$(incoming().assigneeId));
+      allow update: if isVerifiedUser() &&
+        isValidId(taskId) &&
+        isValidAccountingTask(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().managerId == existing().managerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (existing().managerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'clientId', 'clientName', 'workType', 'assigneeId', 'assigneeUid', 'assigneeName', 'status', 'progress', 'priority', 'estimatedHours', 'loggedHours', 'qualityScore', 'dueDate', 'updatedAt'])) ||
+          (existing().assigneeUid == request.auth.uid &&
+            existing().status != 'completed' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'progress', 'loggedHours', 'updatedAt']))
+        );
+      allow delete: if isValidId(taskId) && (isAdmin() || existing().managerId == request.auth.uid);
+    }
+
+    match /dutyLogs/{logId} {
+      allow get: if isValidId(logId) && (isAdmin() || existing().staffUid == request.auth.uid || existing().managerId == request.auth.uid);
+      allow list: if isVerifiedUser() && (isBootstrappedAdmin() || existing().staffUid == request.auth.uid || existing().managerId == request.auth.uid);
+      allow create: if isVerifiedUser() &&
+        isValidId(logId) &&
+        isValidDutyLog(incoming()) &&
+        incoming().id == logId &&
+        (isAdmin() || incoming().staffUid == request.auth.uid || incoming().managerId == request.auth.uid) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/clients/$(incoming().clientId)) &&
+        exists(/databases/$(database)/documents/staff/$(incoming().staffId));
+      allow update: if isVerifiedUser() &&
+        isValidId(logId) &&
+        isValidDutyLog(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().staffId == existing().staffId &&
+        incoming().staffUid == existing().staffUid &&
+        incoming().managerId == existing().managerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (existing().managerId == request.auth.uid &&
+            exists(/databases/$(database)/documents/clients/$(incoming().clientId)) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['clientId', 'clientName', 'workDate', 'checkInTime', 'checkOutTime', 'hoursWorked', 'lat', 'lng', 'distanceMeters', 'geofenceVerified', 'notes', 'updatedAt'])) ||
+          (existing().staffUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['checkOutTime', 'hoursWorked', 'notes', 'updatedAt']))
+        );
+      allow delete: if isValidId(logId) && (isAdmin() || existing().managerId == request.auth.uid);
+    }
+
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && (isAdmin() || existing().recipientUid == request.auth.uid);
+      allow list: if isVerifiedUser() && (isBootstrappedAdmin() || existing().recipientUid == request.auth.uid);
+      allow create: if isVerifiedUser() &&
+        isValidId(notificationId) &&
+        isValidNotification(incoming()) &&
+        incoming().id == notificationId &&
+        (isAdmin() || incoming().recipientUid == request.auth.uid) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(notificationId) &&
+        isValidNotification(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().recipientUid == existing().recipientUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            existing().recipientUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(notificationId) && (isAdmin() || existing().recipientUid == request.auth.uid);
+    }
+
+    match /payrollSettings/{settingId} {
+      allow get: if isValidId(settingId) && (isAdmin() || existing().managerId == request.auth.uid);
+      allow list: if isVerifiedUser() && (isBootstrappedAdmin() || existing().managerId == request.auth.uid);
+      allow create: if isVerifiedUser() &&
+        isValidId(settingId) &&
+        isValidPayrollPolicy(incoming()) &&
+        incoming().id == settingId &&
+        incoming().managerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(settingId) &&
+        isValidPayrollPolicy(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().managerId == existing().managerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            existing().managerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['monthKey', 'overtimeThresholdHours', 'overtimeMultiplier', 'multiSiteAllowancePerSite', 'bonusTierHighPct', 'bonusTierMidPct', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(settingId) && (isAdmin() || existing().managerId == request.auth.uid);
+    }
+
+    match /invoices/{invoiceId} {
+      allow get: if isValidId(invoiceId) && (isAdmin() || existing().managerId == request.auth.uid);
+      allow list: if isVerifiedUser() && (isBootstrappedAdmin() || existing().managerId == request.auth.uid);
+      allow create: if isVerifiedUser() &&
+        isValidId(invoiceId) &&
+        isValidClientInvoice(incoming()) &&
+        incoming().id == invoiceId &&
+        incoming().managerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/clients/$(incoming().clientId));
+      allow update: if isVerifiedUser() &&
+        isValidId(invoiceId) &&
+        isValidClientInvoice(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().managerId == existing().managerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            existing().managerId == request.auth.uid &&
+            existing().status != 'paid' &&
+            exists(/databases/$(database)/documents/clients/$(incoming().clientId)) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['clientId', 'clientName', 'billingMonth', 'issueDate', 'status', 'paidDate', 'workScope', 'billableHours', 'subtotal', 'gstRatePct', 'gstAmount', 'tdsRatePct', 'tdsAmount', 'totalAmount', 'netReceivable', 'dueDate', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(invoiceId) && (isAdmin() || (existing().managerId == request.auth.uid && existing().status != 'paid'));
+    }
+
+    match /expenses/{expenseId} {
+      allow get: if isValidId(expenseId) && (isAdmin() || existing().managerId == request.auth.uid);
+      allow list: if isVerifiedUser() && (isBootstrappedAdmin() || existing().managerId == request.auth.uid);
+      allow create: if isVerifiedUser() &&
+        isValidId(expenseId) &&
+        isValidFinanceExpense(incoming()) &&
+        incoming().id == expenseId &&
+        incoming().managerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/clients/$(incoming().clientId)) &&
+        exists(/databases/$(database)/documents/staff/$(incoming().staffId));
+      allow update: if isVerifiedUser() &&
+        isValidId(expenseId) &&
+        isValidFinanceExpense(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().managerId == existing().managerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            existing().managerId == request.auth.uid &&
+            !(existing().status in ['reimbursed', 'rejected']) &&
+            exists(/databases/$(database)/documents/clients/$(incoming().clientId)) &&
+            exists(/databases/$(database)/documents/staff/$(incoming().staffId)) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'staffId', 'staffName', 'clientId', 'clientName', 'expenseDate', 'amount', 'gstItcAmount', 'reimbursable', 'status', 'notes', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(expenseId) && (isAdmin() || (existing().managerId == request.auth.uid && existing().status == 'pending'));
+    }
+
+    match /journalEntries/{entryId} {
+      allow get: if isValidId(entryId) && (isAdmin() || existing().managerId == request.auth.uid);
+      allow list: if isVerifiedUser() && (isBootstrappedAdmin() || existing().managerId == request.auth.uid);
+      allow create: if isVerifiedUser() &&
+        isValidId(entryId) &&
+        isValidJournalEntry(incoming()) &&
+        incoming().id == entryId &&
+        incoming().managerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/clients/$(incoming().clientId));
+      allow update: if isVerifiedUser() &&
+        isValidId(entryId) &&
+        isValidJournalEntry(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().managerId == existing().managerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            existing().managerId == request.auth.uid &&
+            existing().status != 'reversed' &&
+            exists(/databases/$(database)/documents/clients/$(incoming().clientId)) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['entryDate', 'narration', 'debitAccountCode', 'debitAccountName', 'creditAccountCode', 'creditAccountName', 'amount', 'clientId', 'clientName', 'status', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(entryId) && (isAdmin() || (existing().managerId == request.auth.uid && existing().status != 'reversed' && existing().referenceType == 'manual'));
+    }
+
+    match /bankTransactions/{txId} {
+      allow get: if isValidId(txId) && (isAdmin() || existing().managerId == request.auth.uid);
+      allow list: if isVerifiedUser() && (isBootstrappedAdmin() || existing().managerId == request.auth.uid);
+      allow create: if isVerifiedUser() &&
+        isValidId(txId) &&
+        isValidBankTransaction(incoming()) &&
+        incoming().id == txId &&
+        incoming().managerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(txId) &&
+        isValidBankTransaction(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().managerId == existing().managerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            existing().managerId == request.auth.uid &&
+            existing().reconciled == false &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['accountId', 'accountName', 'txDate', 'txType', 'amount', 'counterparty', 'category', 'paymentMode', 'referenceNumber', 'reconciled', 'notes', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(txId) && (isAdmin() || (existing().managerId == request.auth.uid && existing().reconciled == false));
+    }
+
+    match /clientBudgets/{budgetId} {
+      allow get: if isValidId(budgetId) && (isAdmin() || (isVerifiedUser() && existing().managerId == request.auth.uid));
+      allow list: if isVerifiedUser() && (isBootstrappedAdmin() || existing().managerId == request.auth.uid);
+      allow create: if isVerifiedUser() &&
+        isValidId(budgetId) &&
+        isValidClientBudget(incoming()) &&
+        incoming().id == budgetId &&
+        incoming().managerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/clients/$(incoming().clientId));
+      allow update: if isVerifiedUser() &&
+        isValidId(budgetId) &&
+        isValidClientBudget(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().clientId == existing().clientId &&
+        incoming().managerId == existing().managerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            existing().managerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['monthlyFeeTarget', 'budgetedHours', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(budgetId) && (isAdmin() || (isVerifiedUser() && existing().managerId == request.auth.uid));
+    }
+
+    match /invoiceTemplates/{templateId} {
+      allow get: if isValidId(templateId) && (isAdmin() || (isVerifiedUser() && existing().managerId == request.auth.uid));
+      allow list: if isVerifiedUser() && (isBootstrappedAdmin() || existing().managerId == request.auth.uid);
+      allow create: if isVerifiedUser() &&
+        isValidId(templateId) &&
+        isValidInvoiceTemplate(incoming()) &&
+        incoming().id == templateId &&
+        incoming().managerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(templateId) &&
+        isValidInvoiceTemplate(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().managerId == existing().managerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            existing().managerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'layout', 'accentColor', 'logoDataUrl', 'logoSize', 'companyName',
+              'tagline', 'address', 'cityStatePin', 'phone', 'email', 'website',
+              'gstin', 'pan', 'stateCode', 'placeOfSupply', 'invoiceTitle',
+              'invoicePrefix', 'sacCode', 'bankBeneficiary', 'bankName',
+              'bankAccountNumber', 'bankIfsc', 'upiId', 'paymentTerms',
+              'footerNote', 'signatoryName', 'signatoryTitle', 'showLogo',
+              'showGstinPan', 'showBankDetails', 'showHoursColumn',
+              'showTdsBreakdown', 'showSignatory', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(templateId) && (isAdmin() || (isVerifiedUser() && existing().managerId == request.auth.uid));
+    }
+  }
+}

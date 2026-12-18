@@ -1,0 +1,6 @@
+{
+  "name": "Nexta Professional",
+  "description": "Workforce duty follow-up, multi-site GPS tracking, performance analytics, and automated monthly payroll platform for Nexta Professional.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

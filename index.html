@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Nexta Professional — Duty, GPS &amp; Payroll Operations</title>
+    <meta name="description" content="Workforce duty follow-up, multi-site GPS tracking, performance analytics, and automated monthly payroll platform for Nexta Professional." />
+    <meta property="og:title" content="Nexta Professional — Duty, GPS &amp; Payroll Operations" />
+    <meta property="og:description" content="Workforce duty follow-up, multi-site GPS tracking, performance analytics, and automated monthly payroll platform for Nexta Professional." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Manrope:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <script>
+      (function () {
+        try {
+          var valid = {
+            'emerald-ledger': 'light',
+            'midnight-obsidian': 'dark',
+            'sovereign-indigo': 'light',
+            'heritage-bronze': 'light'
+          };
+          var saved = localStorage.getItem('nexta_app_theme_v1');
+          var theme = saved && valid[saved] ? saved : 'emerald-ledger';
+          var mode = valid[theme];
+          document.documentElement.dataset.theme = theme;
+          if (mode === 'dark') {
+            document.documentElement.classList.add('dark');
+          } else {
+            document.documentElement.classList.remove('dark');
+          }
+          document.documentElement.style.colorScheme = mode;
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body class="bg-[var(--app-canvas)] text-slate-900 dark:text-slate-100 antialiased">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

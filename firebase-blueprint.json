@@ -1,0 +1,404 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user account metadata with strict PII isolation and role binding.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "role": { "type": "string", "enum": ["admin", "manager", "staff"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "StaffMember": {
+      "title": "StaffMember",
+      "description": "Accounting staff roster record with compensation rates and current GPS site status.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "designation": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "department": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "baseSalary": { "type": "number" },
+        "hourlyRate": { "type": "number" },
+        "status": { "type": "string", "enum": ["on-site", "in-transit", "remote", "off-duty"] },
+        "currentSiteId": { "type": "string", "maxLength": 128 },
+        "currentLat": { "type": "number" },
+        "currentLng": { "type": "number" },
+        "lastCheckInAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "name", "designation", "department", "baseSalary", "hourlyRate", "status", "createdAt", "updatedAt"]
+    },
+    "ClientSite": {
+      "title": "ClientSite",
+      "description": "Client office or field location where accounting duties are performed.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "siteCode": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "workCategory": { "type": "string", "maxLength": 80 },
+        "city": { "type": "string", "maxLength": 80 },
+        "address": { "type": "string", "maxLength": 240 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "geofenceRadiusMeters": { "type": "number" },
+        "managerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "siteCode", "workCategory", "city", "address", "lat", "lng", "geofenceRadiusMeters", "managerId", "createdAt", "updatedAt"]
+    },
+    "AccountingTask": {
+      "title": "AccountingTask",
+      "description": "Client accounting work item assigned to staff with progress, hours, and quality tracking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "clientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "workType": { "type": "string", "enum": ["GST & Tax Filing", "Statutory Audit", "Bookkeeping & Ledger", "Payroll Reconciliation", "MIS & Advisory"] },
+        "assigneeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "assigneeUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "assigneeName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "status": { "type": "string", "enum": ["todo", "in_progress", "review", "completed"] },
+        "progress": { "type": "number" },
+        "priority": { "type": "string", "enum": ["high", "medium", "low"] },
+        "estimatedHours": { "type": "number" },
+        "loggedHours": { "type": "number" },
+        "qualityScore": { "type": "number" },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "managerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "clientId", "clientName", "workType", "assigneeId", "assigneeUid", "assigneeName", "status", "progress", "priority", "estimatedHours", "loggedHours", "qualityScore", "dueDate", "managerId", "createdAt", "updatedAt"]
+    },
+    "DutyLog": {
+      "title": "DutyLog",
+      "description": "GPS-verified multi-site daily duty shift record used for payroll site-hour computation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "staffId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "staffUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "staffName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "clientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "workDate": { "type": "string", "maxLength": 16 },
+        "checkInTime": { "type": "string", "maxLength": 16 },
+        "checkOutTime": { "type": "string", "maxLength": 16 },
+        "hoursWorked": { "type": "number" },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "geofenceVerified": { "type": "boolean" },
+        "distanceMeters": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 300 },
+        "managerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "staffId", "staffUid", "staffName", "clientId", "clientName", "workDate", "checkInTime", "hoursWorked", "lat", "lng", "geofenceVerified", "distanceMeters", "managerId", "createdAt", "updatedAt"]
+    },
+    "DashboardNotification": {
+      "title": "DashboardNotification",
+      "description": "Real-time dashboard alert for GPS check-ins, task completions, and site reassignments.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 320 },
+        "category": { "type": "string", "enum": ["gps_checkin", "task_update", "reallocation", "payroll", "finance"] },
+        "isRead": { "type": "boolean" },
+        "relatedSite": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "recipientUid", "title", "message", "category", "isRead", "createdAt", "updatedAt"]
+    },
+    "PayrollPolicy": {
+      "title": "PayrollPolicy",
+      "description": "Configurable monthly salary formula parameters for site hours, overtime, allowances, and bonuses.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "monthKey": { "type": "string", "maxLength": 16 },
+        "overtimeThresholdHours": { "type": "number" },
+        "overtimeMultiplier": { "type": "number" },
+        "multiSiteAllowancePerSite": { "type": "number" },
+        "bonusTierHighPct": { "type": "number" },
+        "bonusTierMidPct": { "type": "number" },
+        "managerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "monthKey", "overtimeThresholdHours", "overtimeMultiplier", "multiSiteAllowancePerSite", "bonusTierHighPct", "bonusTierMidPct", "managerId", "createdAt", "updatedAt"]
+    },
+    "ClientInvoice": {
+      "title": "ClientInvoice",
+      "description": "GST and TDS compliant client billing invoice tied to client retainers and logged site hours.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "invoiceNumber": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "clientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "billingMonth": { "type": "string", "minLength": 4, "maxLength": 16 },
+        "workScope": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "billableHours": { "type": "number" },
+        "subtotal": { "type": "number" },
+        "gstRatePct": { "type": "number" },
+        "gstAmount": { "type": "number" },
+        "tdsRatePct": { "type": "number" },
+        "tdsAmount": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "netReceivable": { "type": "number" },
+        "status": { "type": "string", "enum": ["draft", "sent", "paid", "overdue"] },
+        "issueDate": { "type": "string", "minLength": 4, "maxLength": 16 },
+        "dueDate": { "type": "string", "minLength": 4, "maxLength": 16 },
+        "paidDate": { "type": "string", "maxLength": 16 },
+        "managerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "invoiceNumber", "clientId", "clientName", "billingMonth", "workScope", "billableHours", "subtotal", "gstRatePct", "gstAmount", "tdsRatePct", "tdsAmount", "totalAmount", "netReceivable", "status", "issueDate", "dueDate", "paidDate", "managerId", "createdAt", "updatedAt"]
+    },
+    "FinanceExpense": {
+      "title": "FinanceExpense",
+      "description": "Staff field travel, audit software, and client-site operating expense claims with GST ITC tracking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "category": { "type": "string", "enum": ["Site Travel", "Audit Software", "Statutory & Filing", "Client Reimbursement", "Office Ops"] },
+        "staffId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "staffName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "clientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "expenseDate": { "type": "string", "minLength": 4, "maxLength": 16 },
+        "amount": { "type": "number" },
+        "gstItcAmount": { "type": "number" },
+        "reimbursable": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["pending", "approved", "reimbursed", "rejected"] },
+        "notes": { "type": "string", "maxLength": 300 },
+        "managerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "category", "staffId", "staffName", "clientId", "clientName", "expenseDate", "amount", "gstItcAmount", "reimbursable", "status", "managerId", "createdAt", "updatedAt"]
+    },
+    "JournalEntry": {
+      "title": "JournalEntry",
+      "description": "Double-entry accounting journal voucher with balanced debit and credit ledger postings.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "voucherNumber": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "entryDate": { "type": "string", "minLength": 4, "maxLength": 16 },
+        "narration": { "type": "string", "minLength": 2, "maxLength": 240 },
+        "debitAccountCode": { "type": "string", "minLength": 4, "maxLength": 8 },
+        "debitAccountName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "creditAccountCode": { "type": "string", "minLength": 4, "maxLength": 8 },
+        "creditAccountName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "amount": { "type": "number" },
+        "referenceType": { "type": "string", "enum": ["manual", "invoice", "payment", "expense", "payroll", "tax"] },
+        "clientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "status": { "type": "string", "enum": ["posted", "reversed"] },
+        "managerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "voucherNumber", "entryDate", "narration", "debitAccountCode", "debitAccountName", "creditAccountCode", "creditAccountName", "amount", "referenceType", "clientId", "clientName", "status", "managerId", "createdAt", "updatedAt"]
+    },
+    "BankTransaction": {
+      "title": "BankTransaction",
+      "description": "Firm treasury bank account and petty cash transaction record with reconciliation status.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "accountId": { "type": "string", "enum": ["bank_hdfc", "bank_icici", "cash_petty"] },
+        "accountName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "txDate": { "type": "string", "minLength": 4, "maxLength": 16 },
+        "txType": { "type": "string", "enum": ["credit", "debit"] },
+        "amount": { "type": "number" },
+        "counterparty": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "category": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "paymentMode": { "type": "string", "enum": ["NEFT", "RTGS", "UPI", "Challan", "Cash"] },
+        "referenceNumber": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "reconciled": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 300 },
+        "managerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "accountId", "accountName", "txDate", "txType", "amount", "counterparty", "category", "paymentMode", "referenceNumber", "reconciled", "managerId", "createdAt", "updatedAt"]
+    },
+    "ClientBudgetConfig": {
+      "title": "ClientBudgetConfig",
+      "description": "Per-client monthly retainer fee target and budgeted site hours for variance analysis.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "monthlyFeeTarget": { "type": "number" },
+        "budgetedHours": { "type": "number" },
+        "managerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "clientId", "monthlyFeeTarget", "budgetedHours", "managerId", "createdAt", "updatedAt"]
+    },
+    "InvoiceTemplate": {
+      "title": "InvoiceTemplate",
+      "description": "Customizable firm invoice branding, uploaded logo, company tax registration, bank settlement details, layout theme, and footer terms.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "managerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "layout": { "type": "string", "enum": ["classic", "modern", "minimal"] },
+        "accentColor": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "logoDataUrl": { "type": "string", "maxLength": 160000 },
+        "logoSize": { "type": "string", "enum": ["sm", "md", "lg"] },
+        "companyName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "tagline": { "type": "string", "maxLength": 140 },
+        "address": { "type": "string", "maxLength": 260 },
+        "cityStatePin": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 120 },
+        "website": { "type": "string", "maxLength": 120 },
+        "gstin": { "type": "string", "maxLength": 32 },
+        "pan": { "type": "string", "maxLength": 24 },
+        "stateCode": { "type": "string", "maxLength": 40 },
+        "placeOfSupply": { "type": "string", "maxLength": 80 },
+        "invoiceTitle": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "invoicePrefix": { "type": "string", "minLength": 2, "maxLength": 12 },
+        "sacCode": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "bankBeneficiary": { "type": "string", "maxLength": 120 },
+        "bankName": { "type": "string", "maxLength": 140 },
+        "bankAccountNumber": { "type": "string", "maxLength": 40 },
+        "bankIfsc": { "type": "string", "maxLength": 24 },
+        "upiId": { "type": "string", "maxLength": 80 },
+        "paymentTerms": { "type": "string", "maxLength": 420 },
+        "footerNote": { "type": "string", "maxLength": 240 },
+        "signatoryName": { "type": "string", "maxLength": 100 },
+        "signatoryTitle": { "type": "string", "maxLength": 100 },
+        "showLogo": { "type": "boolean" },
+        "showGstinPan": { "type": "boolean" },
+        "showBankDetails": { "type": "boolean" },
+        "showHoursColumn": { "type": "boolean" },
+        "showTdsBreakdown": { "type": "boolean" },
+        "showSignatory": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "managerId",
+        "layout",
+        "accentColor",
+        "logoDataUrl",
+        "logoSize",
+        "companyName",
+        "tagline",
+        "address",
+        "cityStatePin",
+        "phone",
+        "email",
+        "website",
+        "gstin",
+        "pan",
+        "stateCode",
+        "placeOfSupply",
+        "invoiceTitle",
+        "invoicePrefix",
+        "sacCode",
+        "bankBeneficiary",
+        "bankName",
+        "bankAccountNumber",
+        "bankIfsc",
+        "upiId",
+        "paymentTerms",
+        "footerNote",
+        "signatoryName",
+        "signatoryTitle",
+        "showLogo",
+        "showGstinPan",
+        "showBankDetails",
+        "showHoursColumn",
+        "showTdsBreakdown",
+        "showSignatory",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Authenticated user account profiles isolated by UID."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Trusted admin allowlist records managed by administrators."
+    },
+    "/staff/{staffId}": {
+      "schema": { "$ref": "#/entities/StaffMember" },
+      "description": "Accounting workforce roster with site rates and live GPS positions."
+    },
+    "/clients/{clientId}": {
+      "schema": { "$ref": "#/entities/ClientSite" },
+      "description": "Client office sites and geofenced coordinates."
+    },
+    "/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/AccountingTask" },
+      "description": "Assigned client accounting tasks and completion follow-up."
+    },
+    "/dutyLogs/{logId}": {
+      "schema": { "$ref": "#/entities/DutyLog" },
+      "description": "Daily multi-location GPS check-in/out logs for payroll calculation."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/DashboardNotification" },
+      "description": "Real-time dashboard notifications for managers and staff."
+    },
+    "/payrollSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/PayrollPolicy" },
+      "description": "Monthly payroll formula configuration."
+    },
+    "/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/ClientInvoice" },
+      "description": "Client GST/TDS invoices and receivables aging ledger."
+    },
+    "/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/FinanceExpense" },
+      "description": "Field travel, reimbursement, and firm operating expenses."
+    },
+    "/journalEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/JournalEntry" },
+      "description": "Double-entry accounting journal vouchers posted to the General Ledger."
+    },
+    "/bankTransactions/{txId}": {
+      "schema": { "$ref": "#/entities/BankTransaction" },
+      "description": "Treasury bank account and petty cash statement entries for reconciliation."
+    },
+    "/clientBudgets/{budgetId}": {
+      "schema": { "$ref": "#/entities/ClientBudgetConfig" },
+      "description": "Per-client monthly fee targets and budgeted site hour allocations."
+    },
+    "/invoiceTemplates/{templateId}": {
+      "schema": { "$ref": "#/entities/InvoiceTemplate" },
+      "description": "Customizable firm invoice branding, uploaded logo, company details, and layout settings."
+    }
+  }
+}
