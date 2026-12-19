@@ -20,8 +20,46 @@ export type NavSection =
   | 'gps'
   | 'payroll'
   | 'finance'
+  | 'compliance'
   | 'reports'
-  | 'setup';
+  | 'setup'
+  | 'access';
+
+export type AccessModuleKey = Exclude<NavSection, 'access'>;
+
+export type UserRole = 'admin' | 'manager' | 'staff';
+
+export type ModulePermissions = Record<AccessModuleKey, boolean>;
+
+export interface UserAccessRecord {
+  id: string;
+  email: string;
+  displayName: string;
+  role: UserRole;
+  active: boolean;
+  staffId: string;
+  linkedUid: string;
+  modules: ModulePermissions;
+  updatedBy: string;
+}
+
+export interface AppUserProfile {
+  uid: string;
+  email: string;
+  displayName: string;
+  role: UserRole;
+}
+
+export interface EffectiveAccess {
+  isGuestPreview: boolean;
+  isAdmin: boolean;
+  isPendingApproval: boolean;
+  isSuspended: boolean;
+  active: boolean;
+  role: UserRole;
+  modules: ModulePermissions;
+  accessRecord: UserAccessRecord | null;
+}
 
 export type InvoiceStatus = 'draft' | 'sent' | 'paid' | 'overdue';
 export type ExpenseCategory =
@@ -53,6 +91,8 @@ export interface ClientSite {
   name: string;
   siteCode: string;
   workCategory: WorkType;
+  workCategories?: WorkType[];
+  agreedAmount?: number;
   city: string;
   address: string;
   lat: number;
@@ -182,6 +222,95 @@ export interface InvoiceTemplate {
   showHoursColumn: boolean;
   showTdsBreakdown: boolean;
   showSignatory: boolean;
+}
+
+export type GstMode = 'cgst_sgst' | 'igst';
+export type ComplianceFrequency = 'Monthly' | 'Quarterly' | 'Annual';
+
+export interface ComplianceTdsOption {
+  id: string;
+  section: string;
+  label: string;
+  ratePct: number;
+}
+
+export interface ComplianceCheckItem {
+  id: string;
+  label: string;
+  frequency: ComplianceFrequency;
+  dueDay: number;
+  enabled: boolean;
+}
+
+export interface ComplianceConfig {
+  id: string;
+  managerId: string;
+  gstEnabled: boolean;
+  gstRatePct: number;
+  gstMode: GstMode;
+  sacCode: string;
+  tdsEnabled: boolean;
+  defaultTdsOptionId: string;
+  tdsOptions: ComplianceTdsOption[];
+  incomeTaxRatePct: number;
+  complianceItems: ComplianceCheckItem[];
+}
+
+export interface ReceivablePartySummary {
+  clientId: string;
+  clientName: string;
+  invoiceCount: number;
+  totalBilledInclGst: number;
+  totalTdsDeducted: number;
+  totalCollected: number;
+  outstandingBalance: number;
+  overdueBalance: number;
+}
+
+export interface ReceivableLedgerEntry {
+  id: string;
+  invoiceId: string;
+  invoiceNumber: string;
+  clientId: string;
+  clientName: string;
+  workScope: string;
+  issueDate: string;
+  dueDate: string;
+  grossAmount: number;
+  tdsAmount: number;
+  netReceivable: number;
+  receivedAmount: number;
+  balanceDue: number;
+  runningBalance: number;
+  status: InvoiceStatus;
+  daysPastDue: number;
+}
+
+export interface PayablePartySummary {
+  partyId: string;
+  partyName: string;
+  category: string;
+  itemCount: number;
+  totalPayable: number;
+  totalPaid: number;
+  outstandingBalance: number;
+}
+
+export interface PayableLedgerEntry {
+  id: string;
+  sourceType: 'expense' | 'payroll_net' | 'payroll_statutory' | 'gst';
+  sourceId: string;
+  refNumber: string;
+  partyName: string;
+  category: string;
+  entryDate: string;
+  description: string;
+  amount: number;
+  paidAmount: number;
+  balanceDue: number;
+  runningBalance: number;
+  status: 'pending' | 'approved' | 'paid';
+  canMarkPaid: boolean;
 }
 
 export interface FinanceExpense {

@@ -1,14 +1,16 @@
-import { Printer, X } from 'lucide-react';
-import { PayrollPolicy, StaffPayrollRecord } from '../types';
+import { Download, Printer, X } from 'lucide-react';
+import { InvoiceTemplate, PayrollPolicy, StaffPayrollRecord } from '../types';
 import { formatCurrencyINR } from '../utils/calculations';
+import { exportPayslipPdf } from '../utils/pdfExport';
 
 interface PayslipModalProps {
   record: StaffPayrollRecord | null;
   policy: PayrollPolicy;
+  template?: InvoiceTemplate;
   onClose: () => void;
 }
 
-export function PayslipModal({ record, policy, onClose }: PayslipModalProps) {
+export function PayslipModal({ record, policy, template, onClose }: PayslipModalProps) {
   if (!record) return null;
 
   const pfDeduction = Math.round(record.statutoryDeductions * 0.55);
@@ -37,11 +39,20 @@ export function PayslipModal({ record, policy, onClose }: PayslipModalProps) {
           <div className="flex items-center gap-2">
             <button
               type="button"
+              data-testid="download-payslip-pdf-btn"
+              onClick={() => exportPayslipPdf(record, policy, template)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 transition-colors whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Download PDF
+            </button>
+            <button
+              type="button"
               onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/70 transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/70 transition-colors whitespace-nowrap"
             >
               <Printer className="w-3.5 h-3.5" />
-              Print / Save PDF
+              Print
             </button>
             <button
               type="button"

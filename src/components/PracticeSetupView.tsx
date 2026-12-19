@@ -17,16 +17,29 @@ import {
   X,
 } from 'lucide-react';
 import {
+  AccessModuleKey,
+  AppUserProfile,
   ClientSite,
+  ComplianceConfig,
   StaffMember,
   StaffPresenceStatus,
+  UserAccessRecord,
+  UserRole,
   WorkType,
 } from '../types';
-import { ClientSiteInput, StaffInput } from '../hooks/useNextaWorkspace';
+import {
+  ClientSiteInput,
+  CreateUserCredentialsInput,
+  StaffInput,
+  UserAccessInput,
+} from '../hooks/useNextaWorkspace';
 import { formatCurrencyINR } from '../utils/calculations';
+import { getClientTaskCategories, WORK_TYPES } from '../utils/compliance';
 import { todayIsoDate } from '../utils/seedDetection';
+import { ComplianceConfigPanel } from './finance/ComplianceConfigPanel';
 import { StaffAvatar } from './StaffAvatar';
 import { ThemeSwitcher } from './ThemeSwitcher';
+import { UserAccessPanel } from './UserAccessPanel';
 
 interface PracticeSetupViewProps {
   userEmail: string | null;
@@ -55,18 +68,28 @@ interface PracticeSetupViewProps {
   onDeleteStaff: (staffId: string) => Promise<void>;
   onPurgeLegacyTestData: () => Promise<{ removedCount: number }>;
   onExportBackupJson: () => string;
+  complianceConfig: ComplianceConfig;
+  onSaveComplianceConfig: (next: Partial<ComplianceConfig>) => Promise<void>;
+  onResetComplianceConfig: () => Promise<void>;
+  isAdmin: boolean;
+  isGuestPreview: boolean;
+  userAccessList: UserAccessRecord[];
+  signedInUsers: AppUserProfile[];
+  onSaveUserAccess: (input: UserAccessInput) => Promise<void>;
+  onCreateUserWithCredentials?: (
+    input: CreateUserCredentialsInput
+  ) => Promise<{ ok: boolean; email?: string; error?: string }>;
+  onSendPasswordReset?: (
+    usernameOrEmail: string
+  ) => Promise<{ ok: boolean; message: string }>;
+  onToggleUserModule: (accessId: string, moduleKey: AccessModuleKey, enabled: boolean) => Promise<void>;
+  onToggleUserActive: (accessId: string, active: boolean) => Promise<void>;
+  onUpdateUserRole: (accessId: string, role: UserRole) => Promise<void>;
+  onDeleteUserAccess: (accessId: string) => Promise<void>;
   onToast: (message: string) => void;
 }
 
-type SetupTab = 'clients' | 'staff' | 'database';
-
-const WORK_CATEGORIES: WorkType[] = [
-  'GST & Tax Filing',
-  'Statutory Audit',
-  'Bookkeeping & Ledger',
-  'Payroll Reconciliation',
-  'MIS & Advisory',
-];
+type SetupTab = 'clients' | 'staff' | 'compliance' | 'access' | 'database';
 
 const STAFF_STATUSES: Array<{ value: StaffPresenceStatus; label: string }> = [
   { value: 'on-site', label: 'On-Site' },
@@ -79,6 +102,8 @@ const DEFAULT_CLIENT_FORM: ClientSiteInput = {
   name: '',
   siteCode: '',
   workCategory: 'GST & Tax Filing',
+  workCategories: ['GST & Tax Filing'],
+  agreedAmount: 0,
   city: '',
   address: '',
   lat: 19.076,
@@ -112,6 +137,20 @@ export function PracticeSetupView({
   onDeleteStaff,
   onPurgeLegacyTestData,
   onExportBackupJson,
+  complianceConfig,
+  onSaveComplianceConfig,
+  onResetComplianceConfig,
+  isAdmin,
+  isGuestPreview,
+  userAccessList,
+  signedInUsers,
+  onSaveUserAccess,
+  onCreateUserWithCredentials,
+  onSendPasswordReset,
+  onToggleUserModule,
+  onToggleUserActive,
+  onUpdateUserRole,
+  onDeleteUserAccess,
   onToast,
 }: PracticeSetupViewProps) {
   const [activeTab, setActiveTab] = useState<SetupTab>('clients');
@@ -169,11 +208,14 @@ export function PracticeSetupView({
   };
 
   const openEditClientForm = (client: ClientSite) => {
+    const categories = getClientTaskCategories(client);
     setEditingClientId(client.id);
     setClientForm({
       name: client.name,
       siteCode: client.siteCode,
-      workCategory: client.workCategory,
+      workCategory: categories[0] || client.workCategory,
+      workCategories: categories.length > 0 ? categories : [client.workCategory],
+      agreedAmount: client.agreedAmount ?? 0,
       city: client.city,
       address: client.address,
       lat: client.lat,
@@ -181,6 +223,25 @@ export function PracticeSetupView({
       geofenceRadiusMeters: client.geofenceRadiusMeters,
     });
     setClientFormOpen(true);
+  };
+
+  const toggleClientTask = (task: WorkType) => {
+    setClientForm((prev) => {
+      const current =
+        Array.isArray(prev.workCategories) && prev.workCategories.length > 0
+          ? prev.workCategories
+          : [prev.workCategory];
+      const exists = current.includes(task);
+      const next = exists
+        ? current.filter((item) => item !== task)
+        : [...current, task];
+      if (next.length === 0) return prev;
+      return {
+        ...prev,
+        workCategories: next,
+        workCategory: next[0],
+      };
+    });
   };
 
   const handleUseCurrentGps = () => {
@@ -210,10 +271,18 @@ export function PracticeSetupView({
   const handleSaveClient = async (e: FormEvent) => {
     e.preventDefault();
     if (!clientForm.name.trim() || !clientForm.siteCode.trim()) return;
+    const selectedTasks =
+      Array.isArray(clientForm.workCategories) &&
+      clientForm.workCategories.length > 0
+        ? clientForm.workCategories
+        : [clientForm.workCategory];
     const payload: ClientSiteInput = {
       ...clientForm,
       name: clientForm.name.trim(),
       siteCode: clientForm.siteCode.trim().toUpperCase(),
+      workCategory: selectedTasks[0],
+      workCategories: selectedTasks,
+      agreedAmount: Math.max(0, Math.round(Number(clientForm.agreedAmount) || 0)),
       city: clientForm.city.trim() || 'HQ',
       address: clientForm.address.trim() || clientForm.city.trim() || 'Client Office',
     };
@@ -398,6 +467,34 @@ export function PracticeSetupView({
         </button>
         <button
           type="button"
+          onClick={() => setActiveTab('compliance')}
+          data-testid="setup-tab-compliance"
+          className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-xl transition-colors ${
+            activeTab === 'compliance'
+              ? 'bg-blue-50 text-blue-700 dark:text-blue-300 font-semibold'
+              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-white'
+          }`}
+        >
+          <ShieldCheck className="w-4 h-4" />
+          Tax &amp; Compliance
+        </button>
+        {isAdmin && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('access')}
+            data-testid="setup-tab-access"
+            className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-xl transition-colors ${
+              activeTab === 'access'
+                ? 'bg-blue-50 text-blue-700 dark:text-blue-300 font-semibold'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <Users className="w-4 h-4" />
+            User Access ({userAccessList.length + 1})
+          </button>
+        )}
+        <button
+          type="button"
           onClick={() => setActiveTab('database')}
           data-testid="setup-tab-database"
           className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-xl transition-colors ${
@@ -477,27 +574,60 @@ export function PracticeSetupView({
                   />
                 </div>
 
+                <div className="md:col-span-2">
+                  <span className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                    Assigned Tasks / Services (Select one or more) *
+                  </span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                    {WORK_TYPES.map((task) => {
+                      const checked = (
+                        clientForm.workCategories || [clientForm.workCategory]
+                      ).includes(task);
+                      return (
+                        <label
+                          key={task}
+                          className={`flex items-center gap-2 px-3 py-2 text-xs rounded-xl border cursor-pointer transition-colors ${
+                            checked
+                              ? 'border-blue-500 bg-blue-50/70 dark:bg-blue-500/15 text-blue-900 dark:text-blue-200 font-medium'
+                              : 'border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 text-slate-700 dark:text-slate-300 hover:bg-slate-100/70 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleClientTask(task)}
+                            data-testid={`client-task-check-${task}`}
+                            className="w-3.5 h-3.5 rounded border-slate-300 text-blue-600 shrink-0"
+                          />
+                          <span className="truncate">{task}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 <div>
                   <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                    Primary Service Line
+                    Agreed Whole Amount (₹)
                   </label>
-                  <select
-                    value={clientForm.workCategory}
+                  <input
+                    type="number"
+                    min={0}
+                    step={500}
+                    value={clientForm.agreedAmount ?? 0}
                     onChange={(e) =>
                       setClientForm((p) => ({
                         ...p,
-                        workCategory: e.target.value as WorkType,
+                        agreedAmount: Math.max(0, Number(e.target.value) || 0),
                       }))
                     }
-                    data-testid="client-category-select"
-                    className="w-full h-10 px-3 text-sm bg-slate-50/70 dark:bg-slate-800/55 border border-slate-200 dark:border-slate-800 rounded-xl focus:bg-white dark:focus:bg-slate-900 focus:border-blue-500 focus:outline-none"
-                  >
-                    {WORK_CATEGORIES.map((cat) => (
-                      <option key={cat} value={cat}>
-                        {cat}
-                      </option>
-                    ))}
-                  </select>
+                    placeholder="e.g., 85000"
+                    data-testid="client-agreed-amount-input"
+                    className="w-full h-10 px-3.5 text-sm font-mono font-semibold bg-slate-50/70 dark:bg-slate-800/55 border border-slate-200 dark:border-slate-800 rounded-xl focus:bg-white dark:focus:bg-slate-900 focus:border-blue-500 focus:outline-none"
+                  />
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                    Auto-fills when creating a bill (editable anytime).
+                  </p>
                 </div>
 
                 <div>
@@ -675,15 +805,18 @@ export function PracticeSetupView({
                 <table className="w-full text-left text-sm">
                   <thead>
                     <tr className="border-b border-slate-100 dark:border-slate-800/80 text-xs font-semibold text-slate-500 dark:text-slate-400 bg-slate-50/60 dark:bg-slate-800/50">
-                      <th className="px-6 py-3">Client &amp; Site Code</th>
-                      <th className="px-4 py-3">Service Line</th>
+                      <th className="px-6 py-3">Client &amp; Code</th>
+                      <th className="px-4 py-3">Tasks / Services</th>
+                      <th className="px-4 py-3 text-right">Agreed Fee</th>
                       <th className="px-4 py-3">Location</th>
                       <th className="px-4 py-3">GPS Geofence</th>
                       <th className="px-6 py-3 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                    {filteredClients.map((client) => (
+                    {filteredClients.map((client) => {
+                      const assignedTasks = getClientTaskCategories(client);
+                      return (
                       <tr key={client.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/60">
                         <td className="px-6 py-3.5">
                           <p className="font-semibold text-slate-900 dark:text-slate-100">
@@ -693,8 +826,13 @@ export function PracticeSetupView({
                             {client.siteCode}
                           </p>
                         </td>
-                        <td className="px-4 py-3.5 text-xs text-slate-700 dark:text-slate-300">
-                          {client.workCategory}
+                        <td className="px-4 py-3.5 text-xs text-slate-700 dark:text-slate-300 max-w-[230px]">
+                          {assignedTasks.join(', ')}
+                        </td>
+                        <td className="px-4 py-3.5 text-right font-mono tabular-nums text-xs font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                          {client.agreedAmount && client.agreedAmount > 0
+                            ? formatCurrencyINR(client.agreedAmount)
+                            : '—'}
                         </td>
                         <td className="px-4 py-3.5">
                           <p className="text-xs font-medium text-slate-800 dark:text-slate-200">
@@ -757,7 +895,8 @@ export function PracticeSetupView({
                           )}
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -1100,7 +1239,40 @@ export function PracticeSetupView({
         </div>
       )}
 
-      {/* TAB 3: DATABASE & DATA SAFETY */}
+      {/* TAB 3: TAX & COMPLIANCE SETUP */}
+      {activeTab === 'compliance' && (
+        <ComplianceConfigPanel
+          config={complianceConfig}
+          onSave={async (next) => {
+            await onSaveComplianceConfig(next);
+            onToast('Tax & compliance settings saved');
+          }}
+          onReset={async () => {
+            await onResetComplianceConfig();
+            onToast('Tax & compliance settings reset to defaults');
+          }}
+        />
+      )}
+
+      {/* TAB 4: USER ACCESS */}
+      {isAdmin && activeTab === 'access' && (
+        <UserAccessPanel
+          userAccessList={userAccessList}
+          signedInUsers={signedInUsers}
+          staff={staff}
+          isGuestPreview={isGuestPreview}
+          onSaveUserAccess={onSaveUserAccess}
+          onCreateUserWithCredentials={onCreateUserWithCredentials}
+          onSendPasswordReset={onSendPasswordReset}
+          onToggleModule={onToggleUserModule}
+          onToggleActive={onToggleUserActive}
+          onUpdateRole={onUpdateUserRole}
+          onDeleteUserAccess={onDeleteUserAccess}
+          onToast={onToast}
+        />
+      )}
+
+      {/* TAB 5: DATABASE & DATA SAFETY */}
       {activeTab === 'database' && (
         <div className="space-y-5">
           {/* Cloud Sync & Data Protection Guarantee */}

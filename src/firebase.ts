@@ -1,5 +1,11 @@
-import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import { getApps, initializeApp } from 'firebase/app';
+import {
+  Auth,
+  getAuth,
+  GoogleAuthProvider,
+  inMemoryPersistence,
+  setPersistence,
+} from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
@@ -7,6 +13,22 @@ const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
+
+const PROVISIONING_APP_NAME = 'adminProvisioning';
+
+/**
+ * Returns a secondary Firebase Auth instance backed by in-memory persistence
+ * so an admin can create staff email/password accounts without replacing
+ * their own signed-in session.
+ */
+export async function getProvisioningAuth(): Promise<Auth> {
+  const existingApp = getApps().find((a) => a.name === PROVISIONING_APP_NAME);
+  const secondaryApp =
+    existingApp || initializeApp(firebaseConfig, PROVISIONING_APP_NAME);
+  const secondaryAuth = getAuth(secondaryApp);
+  await setPersistence(secondaryAuth, inMemoryPersistence);
+  return secondaryAuth;
+}
 
 export enum OperationType {
   CREATE = 'create',

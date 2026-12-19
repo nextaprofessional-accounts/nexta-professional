@@ -14,6 +14,10 @@ import {
   FinanceExpense,
   FinanceSummaryMetrics,
   JournalEntry,
+  PayableLedgerEntry,
+  PayablePartySummary,
+  ReceivableLedgerEntry,
+  ReceivablePartySummary,
   ServiceLineRevenueRow,
   StaffMember,
   StaffPayrollRecord,
@@ -579,7 +583,8 @@ export function buildGeneralLedgerAndTrialBalance(
   invoices: ClientInvoice[],
   expenses: FinanceExpense[],
   payrollRecords: StaffPayrollRecord[],
-  manualEntries: JournalEntry[]
+  manualEntries: JournalEntry[],
+  tdsSectionLabel = '194J'
 ): {
   allEntries: JournalEntry[];
   trialBalance: TrialBalanceReport;
@@ -640,13 +645,13 @@ export function buildGeneralLedgerAndTrialBalance(
       });
     }
 
-    // 3. TDS Sec 194J deduction credit: Dr TDS Receivable / Cr Accounts Receivable
+    // 3. TDS deduction credit: Dr TDS Receivable / Cr Accounts Receivable
     if (inv.tdsAmount > 0) {
       systemEntries.push({
         id: `sys_inv_tds_${inv.id}`,
         voucherNumber: `AUTO-JV-${String(sysSeq++).padStart(3, '0')}`,
         entryDate: inv.issueDate,
-        narration: `TDS Sec 194J (${inv.tdsRatePct}%) deducted on ${inv.invoiceNumber}`,
+        narration: `TDS Sec ${tdsSectionLabel} (${inv.tdsRatePct}%) deducted on ${inv.invoiceNumber}`,
         debitAccountCode: '1210',
         debitAccountName: getAccountNameByCode('1210'),
         creditAccountCode: '1100',
@@ -1132,6 +1137,330 @@ export function generateIncomeStatementCsv(
     '',
   ]);
   rows.push(['Estimated Profit After Tax (PAT)', 'Bottom Line', statement.profitAfterTax, statement.patMarginPct]);
+  return [headers, ...rows]
+    .map((r) => r.map(escapeCsvCell).join(','))
+    .join('\n');
+}
+
+/**
+ * Builds the party-wise and chronological Accounts Receivable (Clients) ledger
+ * with running pending balance and overdue tracking.
+ */
+export function buildReceivablesLedger(
+  clients: ClientSite[],
+  invoices: ClientInvoice[],
+  referenceDate = todayIsoDate()
+): {
+  entries: ReceivableLedgerEntry[];
+  parties: ReceivablePartySummary[];
+  totals: {
+    totalBilledInclGst: number;
+    totalTdsDeducted: number;
+    totalNetReceivable: number;
+    totalCollected: number;
+    totalOutstanding: number;
+    totalOverdue: number;
+  };
+} {
+  const posted = invoices
+    .filter((i) => i.status !== 'draft')
+    .slice()
+    .sort((a, b) => a.issueDate.localeCompare(b.issueDate));
+
+  let runningBalance = 0;
+  const partyMap = new Map<string, ReceivablePartySummary>();
+
+  for (const c of clients) {
+    partyMap.set(c.id, {
+      clientId: c.id,
+      clientName: c.name,
+      invoiceCount: 0,
+      totalBilledInclGst: 0,
+      totalTdsDeducted: 0,
+      totalCollected: 0,
+      outstandingBalance: 0,
+      overdueBalance: 0,
+    });
+  }
+
+  const entries: ReceivableLedgerEntry[] = posted.map((inv) => {
+    const receivedAmount = inv.status === 'paid' ? inv.netReceivable : 0;
+    const balanceDue = Math.max(0, inv.netReceivable - receivedAmount);
+    const daysPastDue = calculateDaysPastDue(inv.dueDate, inv.status, referenceDate);
+    runningBalance += balanceDue;
+
+    const existing = partyMap.get(inv.clientId) || {
+      clientId: inv.clientId,
+      clientName: inv.clientName,
+      invoiceCount: 0,
+      totalBilledInclGst: 0,
+      totalTdsDeducted: 0,
+      totalCollected: 0,
+      outstandingBalance: 0,
+      overdueBalance: 0,
+    };
+    existing.invoiceCount += 1;
+    existing.totalBilledInclGst += inv.totalAmount;
+    existing.totalTdsDeducted += inv.tdsAmount;
+    existing.totalCollected += receivedAmount;
+    existing.outstandingBalance += balanceDue;
+    if (inv.status === 'overdue' || (inv.status === 'sent' && daysPastDue > 0)) {
+      existing.overdueBalance += balanceDue;
+    }
+    partyMap.set(inv.clientId, existing);
+
+    return {
+      id: `ar_${inv.id}`,
+      invoiceId: inv.id,
+      invoiceNumber: inv.invoiceNumber,
+      clientId: inv.clientId,
+      clientName: inv.clientName,
+      workScope: inv.workScope,
+      issueDate: inv.issueDate,
+      dueDate: inv.dueDate,
+      grossAmount: inv.totalAmount,
+      tdsAmount: inv.tdsAmount,
+      netReceivable: inv.netReceivable,
+      receivedAmount,
+      balanceDue,
+      runningBalance,
+      status: inv.status,
+      daysPastDue,
+    };
+  });
+
+  const parties = Array.from(partyMap.values())
+    .filter((p) => p.invoiceCount > 0)
+    .sort((a, b) => b.outstandingBalance - a.outstandingBalance || b.totalBilledInclGst - a.totalBilledInclGst);
+
+  const totals = entries.reduce(
+    (acc, e) => ({
+      totalBilledInclGst: acc.totalBilledInclGst + e.grossAmount,
+      totalTdsDeducted: acc.totalTdsDeducted + e.tdsAmount,
+      totalNetReceivable: acc.totalNetReceivable + e.netReceivable,
+      totalCollected: acc.totalCollected + e.receivedAmount,
+      totalOutstanding: acc.totalOutstanding + e.balanceDue,
+      totalOverdue:
+        acc.totalOverdue +
+        (e.status === 'overdue' || (e.status === 'sent' && e.daysPastDue > 0)
+          ? e.balanceDue
+          : 0),
+    }),
+    {
+      totalBilledInclGst: 0,
+      totalTdsDeducted: 0,
+      totalNetReceivable: 0,
+      totalCollected: 0,
+      totalOutstanding: 0,
+      totalOverdue: 0,
+    }
+  );
+
+  return { entries: entries.reverse(), parties, totals };
+}
+
+/**
+ * Builds the unified Accounts Payable ledger combining staff/vendor expenses,
+ * monthly payroll net payable, statutory payroll withholdings, and net GST payable.
+ */
+export function buildPayablesLedger(
+  expenses: FinanceExpense[],
+  payrollRecords: StaffPayrollRecord[],
+  summary: FinanceSummaryMetrics,
+  monthKey = currentMonthKey()
+): {
+  entries: PayableLedgerEntry[];
+  parties: PayablePartySummary[];
+  totals: {
+    totalPayable: number;
+    totalPaid: number;
+    totalOutstanding: number;
+    pendingExpenseCount: number;
+  };
+} {
+  const raw: Omit<PayableLedgerEntry, 'runningBalance'>[] = [];
+
+  for (const exp of expenses) {
+    if (exp.status === 'rejected') continue;
+    const isPaid = exp.status === 'reimbursed';
+    const paidAmount = isPaid ? exp.amount : 0;
+    raw.push({
+      id: `ap_exp_${exp.id}`,
+      sourceType: 'expense',
+      sourceId: exp.id,
+      refNumber: `EXP-${exp.id.slice(-5).toUpperCase()}`,
+      partyName: exp.staffName || 'Vendor / Staff',
+      category: exp.category,
+      entryDate: exp.expenseDate,
+      description: `${exp.title}${exp.clientName ? ` · ${exp.clientName}` : ''}`,
+      amount: exp.amount,
+      paidAmount,
+      balanceDue: Math.max(0, exp.amount - paidAmount),
+      status: isPaid ? 'paid' : exp.status === 'approved' ? 'approved' : 'pending',
+      canMarkPaid: !isPaid,
+    });
+  }
+
+  const endOfMonth = endOfMonthIsoDate(monthKey);
+  const totalNetPayroll = payrollRecords.reduce((s, r) => s + r.netSalary, 0);
+  if (totalNetPayroll > 0) {
+    raw.push({
+      id: `ap_payroll_net_${monthKey}`,
+      sourceType: 'payroll_net',
+      sourceId: monthKey,
+      refNumber: `PAY-${monthKey}`,
+      partyName: `Staff Payroll (${payrollRecords.length} staff)`,
+      category: 'Salaries Payable',
+      entryDate: endOfMonth,
+      description: `Monthly net staff salaries for ${monthKey}`,
+      amount: totalNetPayroll,
+      paidAmount: 0,
+      balanceDue: totalNetPayroll,
+      status: 'pending',
+      canMarkPaid: false,
+    });
+  }
+
+  const totalStatPayroll = payrollRecords.reduce(
+    (s, r) => s + r.statutoryDeductions,
+    0
+  );
+  if (totalStatPayroll > 0) {
+    raw.push({
+      id: `ap_payroll_stat_${monthKey}`,
+      sourceType: 'payroll_statutory',
+      sourceId: monthKey,
+      refNumber: `STAT-${monthKey}`,
+      partyName: 'PF / PT / Payroll TDS Dept.',
+      category: 'Statutory Payable',
+      entryDate: endOfMonth,
+      description: `Payroll statutory withholdings for ${monthKey}`,
+      amount: totalStatPayroll,
+      paidAmount: 0,
+      balanceDue: totalStatPayroll,
+      status: 'pending',
+      canMarkPaid: false,
+    });
+  }
+
+  if (summary.netGstPayable > 0) {
+    raw.push({
+      id: `ap_gst_${monthKey}`,
+      sourceType: 'gst',
+      sourceId: monthKey,
+      refNumber: `GST-${monthKey}`,
+      partyName: 'GST Dept. (GSTR-3B)',
+      category: 'Tax Payable',
+      entryDate: endOfMonth,
+      description: `Net output GST payable after ITC (${monthKey})`,
+      amount: summary.netGstPayable,
+      paidAmount: 0,
+      balanceDue: summary.netGstPayable,
+      status: 'pending',
+      canMarkPaid: false,
+    });
+  }
+
+  raw.sort((a, b) => a.entryDate.localeCompare(b.entryDate));
+  let runningBalance = 0;
+  const partyMap = new Map<string, PayablePartySummary>();
+
+  const entries: PayableLedgerEntry[] = raw.map((item) => {
+    runningBalance += item.balanceDue;
+    const key = `${item.partyName}__${item.category}`;
+    const existing = partyMap.get(key) || {
+      partyId: key,
+      partyName: item.partyName,
+      category: item.category,
+      itemCount: 0,
+      totalPayable: 0,
+      totalPaid: 0,
+      outstandingBalance: 0,
+    };
+    existing.itemCount += 1;
+    existing.totalPayable += item.amount;
+    existing.totalPaid += item.paidAmount;
+    existing.outstandingBalance += item.balanceDue;
+    partyMap.set(key, existing);
+
+    return { ...item, runningBalance };
+  });
+
+  const parties = Array.from(partyMap.values()).sort(
+    (a, b) => b.outstandingBalance - a.outstandingBalance || b.totalPayable - a.totalPayable
+  );
+
+  const totals = entries.reduce(
+    (acc, e) => ({
+      totalPayable: acc.totalPayable + e.amount,
+      totalPaid: acc.totalPaid + e.paidAmount,
+      totalOutstanding: acc.totalOutstanding + e.balanceDue,
+      pendingExpenseCount:
+        acc.pendingExpenseCount + (e.sourceType === 'expense' && e.balanceDue > 0 ? 1 : 0),
+    }),
+    { totalPayable: 0, totalPaid: 0, totalOutstanding: 0, pendingExpenseCount: 0 }
+  );
+
+  return { entries: entries.reverse(), parties, totals };
+}
+
+export function generateReceivablesCsv(entries: ReceivableLedgerEntry[]): string {
+  const headers = [
+    'Bill Number',
+    'Issue Date',
+    'Due Date',
+    'Client Name',
+    'Services',
+    'Gross Bill (INR)',
+    'TDS Deducted (INR)',
+    'Net Receivable (INR)',
+    'Received (INR)',
+    'Balance Due (INR)',
+    'Status',
+    'Days Past Due',
+  ];
+  const rows = entries.map((e) => [
+    e.invoiceNumber,
+    e.issueDate,
+    e.dueDate,
+    e.clientName,
+    e.workScope,
+    e.grossAmount,
+    e.tdsAmount,
+    e.netReceivable,
+    e.receivedAmount,
+    e.balanceDue,
+    e.status,
+    e.daysPastDue,
+  ]);
+  return [headers, ...rows]
+    .map((r) => r.map(escapeCsvCell).join(','))
+    .join('\n');
+}
+
+export function generatePayablesCsv(entries: PayableLedgerEntry[]): string {
+  const headers = [
+    'Ref Number',
+    'Date',
+    'Party / Payee',
+    'Category',
+    'Description',
+    'Amount (INR)',
+    'Paid (INR)',
+    'Balance Due (INR)',
+    'Status',
+  ];
+  const rows = entries.map((e) => [
+    e.refNumber,
+    e.entryDate,
+    e.partyName,
+    e.category,
+    e.description,
+    e.amount,
+    e.paidAmount,
+    e.balanceDue,
+    e.status,
+  ]);
   return [headers, ...rows]
     .map((r) => r.map(escapeCsvCell).join(','))
     .join('\n');

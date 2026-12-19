@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
+  ArrowLeftRight,
   BookOpen,
   Building2,
   Download,
@@ -15,6 +16,7 @@ import {
   ClientBudgetConfig,
   ClientInvoice,
   ClientSite,
+  ComplianceConfig,
   DutyLog,
   ExpenseStatus,
   FinanceExpense,
@@ -42,10 +44,13 @@ import {
   isDateInRange,
   matchesSearch,
 } from '../utils/filters';
+import { getActiveDefaultTdsOption } from '../utils/compliance';
 import {
   buildCashflowForecast,
   buildDetailedIncomeStatement,
   buildGeneralLedgerAndTrialBalance,
+  buildPayablesLedger,
+  buildReceivablesLedger,
   calculateBankAccountSummaries,
   calculateBudgetVariances,
   calculateClientProfitability,
@@ -53,10 +58,13 @@ import {
   generateBankLedgerCsv,
   generateIncomeStatementCsv,
   generateInvoicesCsv,
+  generatePayablesCsv,
   generateProfitabilityCsv,
+  generateReceivablesCsv,
   generateTrialBalanceCsv,
   summarizeArAging,
 } from '../utils/finance';
+import { exportClientInvoicePdf } from '../utils/pdfExport';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { CreateInvoiceModal } from './CreateInvoiceModal';
 import {
@@ -69,6 +77,7 @@ import { ModuleFilterBar } from './ModuleFilterBar';
 import { InvoiceDetailModal } from './finance/InvoiceDetailModal';
 import { FinancePnlTab } from './finance/FinancePnlTab';
 import { FinanceInvoicesTab } from './finance/FinanceInvoicesTab';
+import { FinancePartyLedgersTab } from './finance/FinancePartyLedgersTab';
 import { FinanceLedgerTab } from './finance/FinanceLedgerTab';
 import { FinanceBankingTab } from './finance/FinanceBankingTab';
 import { FinanceBudgetsTaxTab } from './finance/FinanceBudgetsTaxTab';
@@ -78,6 +87,7 @@ import { FinanceInvoiceTemplateTab } from './finance/FinanceInvoiceTemplateTab';
 type FinanceTab =
   | 'pnl'
   | 'invoices'
+  | 'party_ledgers'
   | 'template'
   | 'ledger'
   | 'banking'
@@ -102,6 +112,9 @@ interface FinanceViewProps {
   bankTransactions: BankTransaction[];
   clientBudgets: ClientBudgetConfig[];
   invoiceTemplate: InvoiceTemplate;
+  complianceConfig: ComplianceConfig;
+  onSaveComplianceConfig: (next: Partial<ComplianceConfig>) => Promise<void>;
+  onResetComplianceConfig: () => Promise<void>;
   onSaveInvoiceTemplate: (draft: Partial<InvoiceTemplate>) => Promise<void>;
   onResetInvoiceTemplate: () => Promise<void>;
   onCreateInvoice: (input: NewInvoiceInput) => Promise<void>;
@@ -151,6 +164,9 @@ export function FinanceView({
   bankTransactions,
   clientBudgets,
   invoiceTemplate,
+  complianceConfig,
+  onSaveComplianceConfig,
+  onResetComplianceConfig,
   onSaveInvoiceTemplate,
   onResetInvoiceTemplate,
   onCreateInvoice,
@@ -330,7 +346,8 @@ export function FinanceView({
         filteredDutyLogs,
         staff,
         filteredExpenses,
-        payrollRecords
+        payrollRecords,
+        complianceConfig.incomeTaxRatePct
       ),
     [
       activeClients,
@@ -339,7 +356,13 @@ export function FinanceView({
       staff,
       filteredExpenses,
       payrollRecords,
+      complianceConfig.incomeTaxRatePct,
     ]
+  );
+
+  const defaultTdsSection = useMemo(
+    () => getActiveDefaultTdsOption(complianceConfig).section,
+    [complianceConfig]
   );
 
   const { allEntries, trialBalance } = useMemo(
@@ -349,7 +372,8 @@ export function FinanceView({
         filteredInvoices,
         filteredExpenses,
         payrollRecords,
-        filteredJournals
+        filteredJournals,
+        defaultTdsSection
       ),
     [
       clients,
@@ -357,7 +381,24 @@ export function FinanceView({
       filteredExpenses,
       payrollRecords,
       filteredJournals,
+      defaultTdsSection,
     ]
+  );
+
+  const receivablesLedger = useMemo(
+    () => buildReceivablesLedger(activeClients, filteredInvoices),
+    [activeClients, filteredInvoices]
+  );
+
+  const payablesLedger = useMemo(
+    () =>
+      buildPayablesLedger(
+        filteredExpenses,
+        payrollRecords,
+        summary,
+        policy.monthKey
+      ),
+    [filteredExpenses, payrollRecords, summary, policy.monthKey]
   );
 
   const bankSummaries = useMemo(
@@ -427,16 +468,21 @@ export function FinanceView({
     label: string;
     icon: typeof FileSpreadsheet;
   }> = [
-    { id: 'pnl', label: 'P&L & Statements', icon: FileSpreadsheet },
+    { id: 'pnl', label: 'P&L', icon: FileSpreadsheet },
     {
       id: 'invoices',
-      label: `Invoices & AR (${filteredInvoices.length})`,
+      label: `Billing (${filteredInvoices.length})`,
       icon: Receipt,
     },
-    { id: 'template', label: 'Invoice Template', icon: Palette },
-    { id: 'ledger', label: 'Ledger & Trial Balance', icon: BookOpen },
-    { id: 'banking', label: 'Bank & Cashflow', icon: Building2 },
-    { id: 'budgets', label: 'Budgets & Tax', icon: Target },
+    {
+      id: 'party_ledgers',
+      label: 'AR / AP Ledgers',
+      icon: ArrowLeftRight,
+    },
+    { id: 'template', label: 'Templates', icon: Palette },
+    { id: 'ledger', label: 'Ledger', icon: BookOpen },
+    { id: 'banking', label: 'Bank & Cash', icon: Building2 },
+    { id: 'budgets', label: 'Tax & Setup', icon: Target },
     {
       id: 'expenses',
       label: `Expenses (${filteredExpenses.length})`,
@@ -484,10 +530,10 @@ export function FinanceView({
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div>
           <h2 className="text-2xl font-bold text-slate-900 dark:text-slate-100 tracking-tight">
-            Finance, Ledger &amp; Tax Suite
+            Billing, Accounts &amp; Tax
           </h2>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Double-entry books, GST invoicing, receivables aging, bank reconciliation, and full edit/delete controls for {policy.monthKey}.
+            Simple billing, Nexta letterhead invoices, receivables &amp; payables ledgers, and configurable tax rules for {policy.monthKey}.
           </p>
         </div>
 
@@ -555,21 +601,31 @@ export function FinanceView({
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-[0_1px_3px_rgba(15,23,42,0.03)] rounded-2xl divide-y sm:divide-y-0 sm:divide-x divide-slate-100 dark:divide-slate-800/80">
           <div className="p-6">
             <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-              Billed Revenue (Excl. GST)
+              {complianceConfig.gstEnabled
+                ? 'Billed Revenue (Excl. GST)'
+                : 'Billed Revenue'}
             </p>
             <div className="mt-2 flex items-baseline gap-2">
               <span className="text-[26px] font-semibold text-slate-900 dark:text-slate-100 font-mono tabular-nums">
                 {formatCurrencyINR(summary.totalRevenueExclGst)}
               </span>
             </div>
-            <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-              Gross incl. GST: {formatCurrencyINR(summary.totalBilledInclGst)}
-            </p>
+            {complianceConfig.gstEnabled ? (
+              <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                Gross incl. GST: {formatCurrencyINR(summary.totalBilledInclGst)}
+              </p>
+            ) : (
+              <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
+                GST turned off in Tax &amp; Compliance
+              </p>
+            )}
           </div>
 
           <div className="p-6">
             <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-              Collected Cash (Net of TDS)
+              {complianceConfig.tdsEnabled
+                ? 'Collected Cash (Net of TDS)'
+                : 'Collected Cash'}
             </p>
             <div className="mt-2 flex items-baseline gap-2">
               <span
@@ -669,6 +725,7 @@ export function FinanceView({
           incomeStatement={incomeStatement}
           clientProfitability={clientProfitability}
           payrollRecords={payrollRecords}
+          complianceConfig={complianceConfig}
           onExportIncomeStatementCsv={() =>
             triggerDownload(
               `nexta-income-statement-${policy.monthKey}.csv`,
@@ -684,8 +741,20 @@ export function FinanceView({
         <FinanceInvoicesTab
           invoices={filteredInvoices}
           arAging={arAging}
+          complianceConfig={complianceConfig}
           onUpdateInvoiceStatus={onUpdateInvoiceStatus}
           onSelectInvoice={(inv) => setSelectedInvoiceId(inv.id)}
+          onDownloadInvoicePdf={(inv) => {
+            const client = clients.find((c) => c.id === inv.clientId);
+            const filename = exportClientInvoicePdf(
+              inv,
+              client,
+              invoiceTemplate,
+              complianceConfig
+            );
+            setExportNotice(`Downloaded ${filename}`);
+            setTimeout(() => setExportNotice(''), 3500);
+          }}
           onEditInvoice={(inv) => setEditingInvoice(inv)}
           onDeleteInvoice={(inv) =>
             setPendingDelete({ type: 'invoice', item: inv })
@@ -694,10 +763,33 @@ export function FinanceView({
         />
       )}
 
-      {/* TAB 2B: INVOICE TEMPLATE DESIGNER */}
+      {/* TAB 2B: RECEIVABLES & PAYABLES LEDGERS */}
+      {activeTab === 'party_ledgers' && (
+        <FinancePartyLedgersTab
+          receivables={receivablesLedger}
+          payables={payablesLedger}
+          onUpdateInvoiceStatus={onUpdateInvoiceStatus}
+          onUpdateExpenseStatus={onUpdateExpenseStatus}
+          onExportReceivablesCsv={() =>
+            triggerDownload(
+              `nexta-receivables-ledger-${policy.monthKey}.csv`,
+              generateReceivablesCsv(receivablesLedger.entries)
+            )
+          }
+          onExportPayablesCsv={() =>
+            triggerDownload(
+              `nexta-payables-ledger-${policy.monthKey}.csv`,
+              generatePayablesCsv(payablesLedger.entries)
+            )
+          }
+        />
+      )}
+
+      {/* TAB 2C: INVOICE TEMPLATE DESIGNER */}
       {activeTab === 'template' && (
         <FinanceInvoiceTemplateTab
           template={invoiceTemplate}
+          complianceConfig={complianceConfig}
           invoices={invoices}
           clients={clients}
           monthKey={policy.monthKey}
@@ -748,13 +840,16 @@ export function FinanceView({
         />
       )}
 
-      {/* TAB 5: CLIENT BUDGETS VARIANCE & GSTR-1 / TDS REGISTER */}
+      {/* TAB 5: TAX, COMPLIANCE & CLIENT BUDGETS */}
       {activeTab === 'budgets' && (
         <FinanceBudgetsTaxTab
           monthKey={policy.monthKey}
           budgetVariances={budgetVariances}
           invoices={filteredInvoices}
           summary={summary}
+          complianceConfig={complianceConfig}
+          onSaveComplianceConfig={onSaveComplianceConfig}
+          onResetComplianceConfig={onResetComplianceConfig}
           onUpdateClientBudget={onUpdateClientBudget}
           onExportGstr1Csv={() =>
             triggerDownload(
@@ -785,7 +880,7 @@ export function FinanceView({
         isOpen={invoiceModalOpen}
         onClose={() => setInvoiceModalOpen(false)}
         clients={clients}
-        dutyLogs={dutyLogs}
+        complianceConfig={complianceConfig}
         defaultBillingMonth={policy.monthKey}
         onSubmit={onCreateInvoice}
       />
@@ -794,6 +889,7 @@ export function FinanceView({
         invoice={selectedInvoice}
         client={selectedInvoiceClient}
         template={invoiceTemplate}
+        complianceConfig={complianceConfig}
         onClose={() => setSelectedInvoiceId(null)}
         onUpdateStatus={onUpdateInvoiceStatus}
         onCustomizeTemplate={() => {
@@ -806,6 +902,7 @@ export function FinanceView({
       <EditInvoiceModal
         invoice={editingInvoice}
         clients={clients}
+        complianceConfig={complianceConfig}
         onClose={() => setEditingInvoice(null)}
         onSave={onEditInvoice}
       />

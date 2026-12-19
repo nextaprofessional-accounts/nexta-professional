@@ -14,6 +14,7 @@ import {
 import {
   ClientInvoice,
   ClientSite,
+  ComplianceConfig,
   InvoiceLogoSize,
   InvoiceTemplate,
   InvoiceTemplateLayout,
@@ -29,6 +30,7 @@ import { InvoiceDocumentPreview } from './InvoiceDocumentPreview';
 
 interface FinanceInvoiceTemplateTabProps {
   template: InvoiceTemplate;
+  complianceConfig?: ComplianceConfig;
   invoices: ClientInvoice[];
   clients: ClientSite[];
   monthKey: string;
@@ -122,6 +124,7 @@ async function compressLogoFileToDataUrl(file: File): Promise<string> {
 
 export function FinanceInvoiceTemplateTab({
   template,
+  complianceConfig,
   invoices,
   clients,
   monthKey,
@@ -364,10 +367,12 @@ export function FinanceInvoiceTemplateTab({
                       </div>
                       <div className="min-w-0 flex-1 space-y-1.5">
                         <p className="text-xs font-medium text-slate-800 dark:text-slate-200">
-                          Upload PNG, JPG, WebP, or SVG
+                          {draft.logoDataUrl
+                            ? 'Custom logo active (replaces built-in Nexta letterhead)'
+                            : 'Official Nexta Professional letterhead & logo active'}
                         </p>
                         <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                          Auto-optimized for crisp A4 PDF printing and fast cloud sync.
+                          Upload your own PNG, JPG, or WebP anytime to override the default Nexta emblem.
                         </p>
                         <div className="pt-0.5">
                           <input
@@ -1023,8 +1028,8 @@ export function FinanceInvoiceTemplateTab({
                     [
                       {
                         key: 'showLogo',
-                        label: 'Show Company Logo / Monogram',
-                        desc: 'Display your uploaded logo or brand mark in the header',
+                        label: 'Show Nexta Letterhead Logo / Custom Logo',
+                        desc: 'Uses the built-in Nexta Professional emblem by default, or your uploaded logo',
                       },
                       {
                         key: 'showGstinPan',
@@ -1033,13 +1038,13 @@ export function FinanceInvoiceTemplateTab({
                       },
                       {
                         key: 'showHoursColumn',
-                        label: 'Show Billable Hours & Avg Rate Columns',
-                        desc: 'Include engagement hours and effective hourly rate in line items',
+                        label: 'Optional: Show Hours & Hourly Rate Columns',
+                        desc: 'Keep unchecked for clean fixed-fee billing without hours consumed',
                       },
                       {
                         key: 'showTdsBreakdown',
-                        label: 'Show TDS Deduction (Sec 194J)',
-                        desc: 'Display TDS deduction and net cash payable below gross total',
+                        label: 'Show TDS Deduction Summary',
+                        desc: 'Display configured TDS deduction and net receivable below gross total',
                       },
                       {
                         key: 'showBankDetails',
@@ -1122,6 +1127,7 @@ export function FinanceInvoiceTemplateTab({
               invoice={previewInvoice}
               client={previewClient}
               template={draft}
+              complianceConfig={complianceConfig}
               isSamplePreview={previewInvoiceId === 'sample'}
             />
           </div>

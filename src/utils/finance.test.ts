@@ -4,6 +4,8 @@ import {
   buildCashflowForecast,
   buildDetailedIncomeStatement,
   buildGeneralLedgerAndTrialBalance,
+  buildPayablesLedger,
+  buildReceivablesLedger,
   calculateBankAccountSummaries,
   calculateBudgetVariances,
   calculateClientProfitability,
@@ -13,7 +15,9 @@ import {
   generateBankLedgerCsv,
   generateIncomeStatementCsv,
   generateInvoicesCsv,
+  generatePayablesCsv,
   generateProfitabilityCsv,
+  generateReceivablesCsv,
   generateTrialBalanceCsv,
   summarizeArAging,
 } from './finance';
@@ -398,4 +402,30 @@ test('calculateBankAccountSummaries, buildCashflowForecast, and calculateBudgetV
   assert.equal(variance.hoursBurnPct, 125);
   assert.equal(variance.status, 'Overrun');
   assert.equal(variance.feeVariance, 10000);
+});
+
+test('buildReceivablesLedger and buildPayablesLedger compute party balances, running totals, and CSVs', () => {
+  const ar = buildReceivablesLedger(mockClients, mockInvoices, '2026-12-08');
+  assert.equal(ar.entries.length, 2);
+  assert.equal(ar.parties.length, 1);
+  assert.equal(ar.totals.totalCollected, 108000);
+  assert.equal(ar.totals.totalOutstanding, 54000);
+  assert.equal(ar.totals.totalOverdue, 54000);
+  assert.equal(ar.parties[0].totalTdsDeducted, 15000);
+  const arCsv = generateReceivablesCsv(ar.entries);
+  assert.ok(arCsv.includes('Bill Number,Issue Date'));
+  assert.ok(arCsv.includes('NXP-2026-102'));
+
+  const fakePayroll = [
+    { grossSalary: 80000, netSalary: 73600, statutoryDeductions: 6400 },
+  ] as StaffPayrollRecord[];
+  const summary = calculateFinanceSummary(mockInvoices, mockExpenses, fakePayroll);
+  const ap = buildPayablesLedger(mockExpenses, fakePayroll, summary, '2026-11');
+  assert.equal(ap.totals.pendingExpenseCount, 2);
+  assert.equal(ap.totals.totalOutstanding, 4000 + 1500 + 73600 + 6400 + 26280);
+  assert.ok(ap.parties.some((p) => p.category === 'Tax Payable'));
+  assert.ok(ap.parties.some((p) => p.category === 'Salaries Payable'));
+  const apCsv = generatePayablesCsv(ap.entries);
+  assert.ok(apCsv.includes('Ref Number,Date'));
+  assert.ok(apCsv.includes('GST Dept.'));
 });

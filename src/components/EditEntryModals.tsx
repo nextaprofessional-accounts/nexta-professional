@@ -7,6 +7,7 @@ import {
   BankTxType,
   ClientInvoice,
   ClientSite,
+  ComplianceConfig,
   DutyLog,
   ExpenseCategory,
   ExpenseStatus,
@@ -492,11 +493,13 @@ export function EditDutyLogModal({
 export function EditInvoiceModal({
   invoice,
   clients,
+  complianceConfig,
   onClose,
   onSave,
 }: {
   invoice: ClientInvoice | null;
   clients: ClientSite[];
+  complianceConfig?: ComplianceConfig;
   onClose: () => void;
   onSave: (invoiceId: string, input: EditInvoiceInput) => Promise<void>;
 }) {
@@ -526,9 +529,19 @@ export function EditInvoiceModal({
     setStatus(invoice.status);
   }, [invoice]);
 
+  const showGstField =
+    (complianceConfig?.gstEnabled ?? true) ||
+    Boolean(invoice && invoice.gstAmount > 0);
+  const showTdsField =
+    (complianceConfig?.tdsEnabled ?? true) ||
+    Boolean(invoice && invoice.tdsAmount > 0);
+  const effectiveGstPct = showGstField ? gstRatePct : 0;
+  const effectiveTdsPct = showTdsField ? tdsRatePct : 0;
+
   const preview = useMemo(
-    () => calculateInvoiceTotals(subtotal || 0, gstRatePct, tdsRatePct),
-    [subtotal, gstRatePct, tdsRatePct]
+    () =>
+      calculateInvoiceTotals(subtotal || 0, effectiveGstPct, effectiveTdsPct),
+    [subtotal, effectiveGstPct, effectiveTdsPct]
   );
 
   if (!invoice) return null;
@@ -544,8 +557,8 @@ export function EditInvoiceModal({
         workScope,
         billableHours,
         subtotal,
-        gstRatePct,
-        tdsRatePct,
+        gstRatePct: effectiveGstPct,
+        tdsRatePct: effectiveTdsPct,
         issueDate,
         dueDate,
         status,
@@ -558,12 +571,12 @@ export function EditInvoiceModal({
 
   return (
     <ModalShell
-      title={`Revise Tax Invoice · ${invoice.invoiceNumber}`}
-      subtitle="GST, TDS (Sec 194J), General Ledger, and P&L statements update automatically"
+      title={`Edit Bill · ${invoice.invoiceNumber}`}
+      subtitle="Configured GST, TDS, Receivables, Ledger, and P&L update automatically"
       onClose={onClose}
       onSubmit={handleSubmit}
       submitting={submitting}
-      submitLabel="Save Invoice Revision"
+      submitLabel="Save Bill Changes"
     >
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
@@ -607,20 +620,17 @@ export function EditInvoiceModal({
         />
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
+      <div
+        className={`grid grid-cols-1 gap-3.5 ${
+          showGstField && showTdsField
+            ? 'sm:grid-cols-3'
+            : showGstField || showTdsField
+              ? 'sm:grid-cols-2'
+              : 'sm:grid-cols-1'
+        }`}
+      >
         <div>
-          <label className={LABEL_CLASS}>Billable Hrs</label>
-          <input
-            type="number"
-            step={0.5}
-            min={0.5}
-            value={billableHours}
-            onChange={(e) => setBillableHours(Number(e.target.value))}
-            className={`${INPUT_CLASS} font-mono`}
-          />
-        </div>
-        <div>
-          <label className={LABEL_CLASS}>Taxable Fee (₹)</label>
+          <label className={LABEL_CLASS}>Bill Amount (₹)</label>
           <input
             type="number"
             min={0}
@@ -630,28 +640,48 @@ export function EditInvoiceModal({
             className={`${INPUT_CLASS} font-mono`}
           />
         </div>
-        <div>
-          <label className={LABEL_CLASS}>GST (%)</label>
-          <input
-            type="number"
-            min={0}
-            max={28}
-            value={gstRatePct}
-            onChange={(e) => setGstRatePct(Number(e.target.value))}
-            className={`${INPUT_CLASS} font-mono`}
-          />
-        </div>
-        <div>
-          <label className={LABEL_CLASS}>TDS (%)</label>
-          <input
-            type="number"
-            min={0}
-            max={20}
-            value={tdsRatePct}
-            onChange={(e) => setTdsRatePct(Number(e.target.value))}
-            className={`${INPUT_CLASS} font-mono`}
-          />
-        </div>
+        {showGstField && (
+          <div>
+            <label className={LABEL_CLASS}>GST (%)</label>
+            <input
+              type="number"
+              min={0}
+              max={28}
+              step={0.5}
+              value={gstRatePct}
+              onChange={(e) => setGstRatePct(Number(e.target.value))}
+              className={`${INPUT_CLASS} font-mono`}
+            />
+            {complianceConfig && !complianceConfig.gstEnabled && (
+              <p className="text-[10px] text-amber-600 dark:text-amber-400 mt-1">
+                GST is off globally; shown for this older bill.
+              </p>
+            )}
+          </div>
+        )}
+        {showTdsField && (
+          <div>
+            <label className={LABEL_CLASS}>TDS (%)</label>
+            <input
+              type="number"
+              min={0}
+              max={30}
+              step={0.5}
+              value={tdsRatePct}
+              onChange={(e) => setTdsRatePct(Number(e.target.value))}
+              className={`${INPUT_CLASS} font-mono`}
+            />
+            {complianceConfig && !complianceConfig.tdsEnabled ? (
+              <p className="text-[10px] text-amber-600 dark:text-amber-400 mt-1">
+                TDS is off globally; shown for this older bill.
+              </p>
+            ) : complianceConfig ? (
+              <p className="text-[10px] text-slate-400 mt-1">
+                From your TDS setup rules
+              </p>
+            ) : null}
+          </div>
+        )}
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -686,21 +716,33 @@ export function EditInvoiceModal({
         </div>
       </div>
 
-      <div className="rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-800 p-4 grid grid-cols-3 gap-3 text-xs">
+      <div
+        className={`rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-800 p-4 grid gap-3 text-xs ${
+          showGstField ? 'grid-cols-3' : 'grid-cols-2'
+        }`}
+      >
+        {showGstField && (
+          <div>
+            <p className="text-slate-500 dark:text-slate-400">
+              GST ({effectiveGstPct}%)
+            </p>
+            <p className="font-mono font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+              {formatCurrencyINR(preview.gstAmount)}
+            </p>
+          </div>
+        )}
         <div>
-          <p className="text-slate-500 dark:text-slate-400">GST ({gstRatePct}%)</p>
-          <p className="font-mono font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
-            {formatCurrencyINR(preview.gstAmount)}
+          <p className="text-slate-500 dark:text-slate-400">
+            {showGstField ? 'Gross Invoice' : 'Bill Amount'}
           </p>
-        </div>
-        <div>
-          <p className="text-slate-500 dark:text-slate-400">Gross Invoice</p>
           <p className="font-mono font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
             {formatCurrencyINR(preview.totalAmount)}
           </p>
         </div>
         <div>
-          <p className="text-slate-500 dark:text-slate-400">Net Cash Receivable</p>
+          <p className="text-slate-500 dark:text-slate-400">
+            {showTdsField ? 'Net Cash Receivable' : 'Total Receivable'}
+          </p>
           <p className="font-mono font-semibold text-emerald-700 dark:text-emerald-400 mt-0.5">
             {formatCurrencyINR(preview.netReceivable)}
           </p>

@@ -3,15 +3,21 @@ import { Download } from 'lucide-react';
 import {
   ClientBudgetVarianceRow,
   ClientInvoice,
+  ComplianceConfig,
   FinanceSummaryMetrics,
 } from '../../types';
 import { formatCurrencyINR } from '../../utils/calculations';
+import { getActiveDefaultTdsOption } from '../../utils/compliance';
+import { ComplianceConfigPanel } from './ComplianceConfigPanel';
 
 interface FinanceBudgetsTaxTabProps {
   monthKey: string;
   budgetVariances: ClientBudgetVarianceRow[];
   invoices: ClientInvoice[];
   summary: FinanceSummaryMetrics;
+  complianceConfig: ComplianceConfig;
+  onSaveComplianceConfig: (next: Partial<ComplianceConfig>) => Promise<void>;
+  onResetComplianceConfig: () => Promise<void>;
   onUpdateClientBudget: (
     clientId: string,
     monthlyFeeTarget: number,
@@ -25,12 +31,20 @@ export function FinanceBudgetsTaxTab({
   budgetVariances,
   invoices,
   summary,
+  complianceConfig,
+  onSaveComplianceConfig,
+  onResetComplianceConfig,
   onUpdateClientBudget,
   onExportGstr1Csv,
 }: FinanceBudgetsTaxTabProps) {
   const [feeDrafts, setFeeDrafts] = useState<Record<string, string>>({});
   const [hourDrafts, setHourDrafts] = useState<Record<string, string>>({});
+  const gstEnabled = complianceConfig.gstEnabled;
+  const tdsEnabled = complianceConfig.tdsEnabled;
   const activeInvoices = invoices.filter((i) => i.status !== 'draft');
+  const defaultTds = getActiveDefaultTdsOption(complianceConfig);
+  const isIgst = complianceConfig.gstMode === 'igst';
+  const halfRate = complianceConfig.gstRatePct / 2;
   const outputCgst = Math.round(summary.outputGstTotal / 2);
   const outputSgst = summary.outputGstTotal - outputCgst;
   const itcCgst = Math.round(summary.inputGstCredit / 2);
@@ -63,6 +77,14 @@ export function FinanceBudgetsTaxTab({
 
   return (
     <div className="space-y-6">
+      {/* Configurable Tax, TDS & Compliance Settings */}
+      <ComplianceConfigPanel
+        config={complianceConfig}
+        onSave={onSaveComplianceConfig}
+        onReset={onResetComplianceConfig}
+        compact
+      />
+
       {/* Section 1: Client Retainer Budgets & Hours Variance Control */}
       <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -262,41 +284,71 @@ export function FinanceBudgetsTaxTab({
         </div>
       </section>
 
-      {/* Section 2: GSTR-1 / GSTR-3B & TDS Sec 194J Statutory Register */}
+      {/* Section 2: GSTR-1 / GSTR-3B & TDS Statutory Register */}
+      {!gstEnabled && !tdsEnabled ? (
+        <section
+          data-testid="tax-schedules-disabled-notice"
+          className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 text-center space-y-1.5"
+        >
+          <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+            GST &amp; TDS schedules are turned off
+          </h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Both GST and TDS are disabled globally above. Switch either one back ON whenever you need GSTR-3B, GSTR-1, or Form 26AS reports.
+          </p>
+        </section>
+      ) : (
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6 items-start">
         <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
           <div className="flex items-start justify-between gap-2">
             <div>
               <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                GSTR-3B Monthly Computation ({monthKey})
+                {gstEnabled
+                  ? `GSTR-3B Monthly Computation (${monthKey})`
+                  : `TDS Credit Summary (${monthKey})`}
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Intra-state CGST 9% + SGST 9% net cash challan summary.
+                {gstEnabled
+                  ? isIgst
+                    ? `Inter-state IGST (${complianceConfig.gstRatePct}%) net cash summary.`
+                    : `Intra-state CGST ${halfRate}% + SGST ${halfRate}% net cash summary.`
+                  : 'GST is turned off. Showing Form 26AS TDS credits only.'}
               </p>
             </div>
           </div>
 
+          {gstEnabled && (
           <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 whitespace-nowrap">
                   <th className="py-2 px-3 font-medium">Tax Head</th>
-                  <th className="py-2 px-2 text-right font-medium">CGST</th>
-                  <th className="py-2 px-2 text-right font-medium">SGST</th>
-                  <th className="py-2 px-3 text-right font-medium">Total</th>
+                  {!isIgst && (
+                    <>
+                      <th className="py-2 px-2 text-right font-medium">CGST</th>
+                      <th className="py-2 px-2 text-right font-medium">SGST</th>
+                    </>
+                  )}
+                  <th className="py-2 px-3 text-right font-medium">
+                    {isIgst ? 'IGST Total' : 'Total'}
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 font-mono tabular-nums whitespace-nowrap">
                 <tr>
                   <td className="py-2.5 px-3 font-sans text-slate-700 dark:text-slate-300">
-                    Output Tax (18%)
+                    Output Tax ({complianceConfig.gstRatePct}%)
                   </td>
-                  <td className="py-2.5 px-2 text-right text-slate-900 dark:text-slate-100">
-                    {formatCurrencyINR(outputCgst)}
-                  </td>
-                  <td className="py-2.5 px-2 text-right text-slate-900 dark:text-slate-100">
-                    {formatCurrencyINR(outputSgst)}
-                  </td>
+                  {!isIgst && (
+                    <>
+                      <td className="py-2.5 px-2 text-right text-slate-900 dark:text-slate-100">
+                        {formatCurrencyINR(outputCgst)}
+                      </td>
+                      <td className="py-2.5 px-2 text-right text-slate-900 dark:text-slate-100">
+                        {formatCurrencyINR(outputSgst)}
+                      </td>
+                    </>
+                  )}
                   <td className="py-2.5 px-3 text-right font-semibold text-slate-900 dark:text-slate-100">
                     {formatCurrencyINR(summary.outputGstTotal)}
                   </td>
@@ -305,24 +357,32 @@ export function FinanceBudgetsTaxTab({
                   <td className="py-2.5 px-3 font-sans text-slate-700 dark:text-slate-300">
                     Less: Eligible ITC
                   </td>
-                  <td className="py-2.5 px-2 text-right text-emerald-700 dark:text-emerald-400">
-                    −{formatCurrencyINR(itcCgst)}
-                  </td>
-                  <td className="py-2.5 px-2 text-right text-emerald-700 dark:text-emerald-400">
-                    −{formatCurrencyINR(itcSgst)}
-                  </td>
+                  {!isIgst && (
+                    <>
+                      <td className="py-2.5 px-2 text-right text-emerald-700 dark:text-emerald-400">
+                        −{formatCurrencyINR(itcCgst)}
+                      </td>
+                      <td className="py-2.5 px-2 text-right text-emerald-700 dark:text-emerald-400">
+                        −{formatCurrencyINR(itcSgst)}
+                      </td>
+                    </>
+                  )}
                   <td className="py-2.5 px-3 text-right font-semibold text-emerald-700 dark:text-emerald-400">
                     −{formatCurrencyINR(summary.inputGstCredit)}
                   </td>
                 </tr>
                 <tr className="bg-slate-50 dark:bg-slate-800/70 font-semibold text-slate-900 dark:text-slate-100">
                   <td className="py-2.5 px-3 font-sans">Net Cash Payable</td>
-                  <td className="py-2.5 px-2 text-right">
-                    {formatCurrencyINR(netCgstPayable)}
-                  </td>
-                  <td className="py-2.5 px-2 text-right">
-                    {formatCurrencyINR(netSgstPayable)}
-                  </td>
+                  {!isIgst && (
+                    <>
+                      <td className="py-2.5 px-2 text-right">
+                        {formatCurrencyINR(netCgstPayable)}
+                      </td>
+                      <td className="py-2.5 px-2 text-right">
+                        {formatCurrencyINR(netSgstPayable)}
+                      </td>
+                    </>
+                  )}
                   <td className="py-2.5 px-3 text-right">
                     {formatCurrencyINR(summary.netGstPayable)}
                   </td>
@@ -330,13 +390,18 @@ export function FinanceBudgetsTaxTab({
               </tbody>
             </table>
           </div>
+          )}
 
-          <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-xs">
-            <span className="text-slate-600 dark:text-slate-300">Form 26AS TDS Credit (194J)</span>
-            <span className="font-mono tabular-nums font-semibold text-blue-700 dark:text-blue-300">
-              {formatCurrencyINR(summary.tdsReceivableTotal)}
-            </span>
-          </div>
+          {tdsEnabled && (
+            <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-xs">
+              <span className="text-slate-600 dark:text-slate-300">
+                Form 26AS TDS Credit ({defaultTds.section})
+              </span>
+              <span className="font-mono tabular-nums font-semibold text-blue-700 dark:text-blue-300">
+                {formatCurrencyINR(summary.tdsReceivableTotal)}
+              </span>
+            </div>
+          )}
 
           <button
             type="button"
@@ -344,7 +409,7 @@ export function FinanceBudgetsTaxTab({
             className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-800 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/70 transition-colors"
           >
             <Download className="w-3.5 h-3.5" />
-            Export GSTR-1 B2B Sales Register CSV
+            {gstEnabled ? 'Export GSTR-1 B2B Sales Register CSV' : 'Export TDS Register CSV'}
           </button>
         </section>
 
@@ -352,24 +417,50 @@ export function FinanceBudgetsTaxTab({
         <section className="xl:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800">
             <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              GSTR-1 B2B Outward Supplies &amp; TDS Sec 194J Schedule
+              {gstEnabled && tdsEnabled
+                ? 'GSTR-1 B2B Outward Supplies & TDS Schedule'
+                : gstEnabled
+                  ? 'GSTR-1 B2B Outward Supplies Schedule'
+                  : 'Client TDS Schedule (Form 26AS)'}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Invoice-level taxable value, CGST/SGST split, and TDS receivable for quarterly Form 26AS reconciliation.
+              {gstEnabled && tdsEnabled
+                ? `Invoice-level taxable value, ${isIgst ? 'IGST' : 'CGST/SGST'}, and configured TDS receivable.`
+                : gstEnabled
+                  ? `Invoice-level taxable value and ${isIgst ? 'IGST' : 'CGST/SGST'} summary.`
+                  : 'Invoice-level fee value and configured TDS receivable for Form 26AS reconciliation.'}
             </p>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/65 text-xs font-medium text-slate-500 dark:text-slate-400">
-                  <th className="py-2.5 pl-5 pr-3">Invoice #</th>
+                  <th className="py-2.5 pl-5 pr-3">Bill #</th>
                   <th className="py-2.5 px-3">Client</th>
-                  <th className="py-2.5 px-3 text-right">Taxable Value</th>
-                  <th className="py-2.5 px-3 text-right">CGST (9%)</th>
-                  <th className="py-2.5 px-3 text-right">SGST (9%)</th>
-                  <th className="py-2.5 pl-3 pr-5 text-right">
-                    TDS 194J (10%)
+                  <th className="py-2.5 px-3 text-right">
+                    {gstEnabled ? 'Taxable Value' : 'Bill Amount'}
                   </th>
+                  {gstEnabled && (
+                    isIgst ? (
+                      <th className="py-2.5 px-3 text-right">
+                        IGST ({complianceConfig.gstRatePct}%)
+                      </th>
+                    ) : (
+                      <>
+                        <th className="py-2.5 px-3 text-right">
+                          CGST ({halfRate}%)
+                        </th>
+                        <th className="py-2.5 px-3 text-right">
+                          SGST ({halfRate}%)
+                        </th>
+                      </>
+                    )
+                  )}
+                  {tdsEnabled && (
+                    <th className="py-2.5 pl-3 pr-5 text-right">
+                      TDS ({defaultTds.section})
+                    </th>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
@@ -387,15 +478,27 @@ export function FinanceBudgetsTaxTab({
                       <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100 whitespace-nowrap">
                         {formatCurrencyINR(inv.subtotal)}
                       </td>
-                      <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                        {formatCurrencyINR(cgst)}
-                      </td>
-                      <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                        {formatCurrencyINR(sgst)}
-                      </td>
-                      <td className="py-3 pl-3 pr-5 text-right font-mono tabular-nums font-medium text-blue-700 dark:text-blue-300 whitespace-nowrap">
-                        {formatCurrencyINR(inv.tdsAmount)}
-                      </td>
+                      {gstEnabled && (
+                        isIgst ? (
+                          <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                            {formatCurrencyINR(inv.gstAmount)}
+                          </td>
+                        ) : (
+                          <>
+                            <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                              {formatCurrencyINR(cgst)}
+                            </td>
+                            <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                              {formatCurrencyINR(sgst)}
+                            </td>
+                          </>
+                        )
+                      )}
+                      {tdsEnabled && (
+                        <td className="py-3 pl-3 pr-5 text-right font-mono tabular-nums font-medium text-blue-700 dark:text-blue-300 whitespace-nowrap">
+                          {formatCurrencyINR(inv.tdsAmount)}
+                        </td>
+                      )}
                     </tr>
                   );
                 })}
@@ -403,26 +506,43 @@ export function FinanceBudgetsTaxTab({
               <tfoot>
                 <tr className="border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/70 font-semibold text-xs text-slate-900 dark:text-slate-100">
                   <td colSpan={2} className="py-3 pl-5 pr-3">
-                    Total B2B Taxable &amp; Statutory Credits
+                    {gstEnabled && tdsEnabled
+                      ? 'Total B2B Taxable & Statutory Credits'
+                      : gstEnabled
+                        ? 'Total B2B Taxable & GST'
+                        : 'Total Billed & TDS Credit'}
                   </td>
                   <td className="py-3 px-3 text-right font-mono tabular-nums whitespace-nowrap">
                     {formatCurrencyINR(summary.totalRevenueExclGst)}
                   </td>
-                  <td className="py-3 px-3 text-right font-mono tabular-nums whitespace-nowrap">
-                    {formatCurrencyINR(outputCgst)}
-                  </td>
-                  <td className="py-3 px-3 text-right font-mono tabular-nums whitespace-nowrap">
-                    {formatCurrencyINR(outputSgst)}
-                  </td>
-                  <td className="py-3 pl-3 pr-5 text-right font-mono tabular-nums text-blue-700 dark:text-blue-300 whitespace-nowrap">
-                    {formatCurrencyINR(summary.tdsReceivableTotal)}
-                  </td>
+                  {gstEnabled && (
+                    isIgst ? (
+                      <td className="py-3 px-3 text-right font-mono tabular-nums whitespace-nowrap">
+                        {formatCurrencyINR(summary.outputGstTotal)}
+                      </td>
+                    ) : (
+                      <>
+                        <td className="py-3 px-3 text-right font-mono tabular-nums whitespace-nowrap">
+                          {formatCurrencyINR(outputCgst)}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono tabular-nums whitespace-nowrap">
+                          {formatCurrencyINR(outputSgst)}
+                        </td>
+                      </>
+                    )
+                  )}
+                  {tdsEnabled && (
+                    <td className="py-3 pl-3 pr-5 text-right font-mono tabular-nums text-blue-700 dark:text-blue-300 whitespace-nowrap">
+                      {formatCurrencyINR(summary.tdsReceivableTotal)}
+                    </td>
+                  )}
                 </tr>
               </tfoot>
             </table>
           </div>
         </section>
       </div>
+      )}
     </div>
   );
 }

@@ -1,17 +1,20 @@
-import { Palette, Printer, X } from 'lucide-react';
+import { Download, Palette, Printer, X } from 'lucide-react';
 import {
   ClientInvoice,
   ClientSite,
+  ComplianceConfig,
   InvoiceStatus,
   InvoiceTemplate,
 } from '../../types';
 import { formatCurrencyINR } from '../../utils/calculations';
+import { exportClientInvoicePdf } from '../../utils/pdfExport';
 import { InvoiceDocumentPreview } from './InvoiceDocumentPreview';
 
 interface InvoiceDetailModalProps {
   invoice: ClientInvoice | null;
   client?: ClientSite;
   template: InvoiceTemplate;
+  complianceConfig?: ComplianceConfig;
   onClose: () => void;
   onUpdateStatus: (invoiceId: string, status: InvoiceStatus) => Promise<void>;
   onCustomizeTemplate?: () => void;
@@ -21,6 +24,7 @@ export function InvoiceDetailModal({
   invoice,
   client,
   template,
+  complianceConfig,
   onClose,
   onUpdateStatus,
   onCustomizeTemplate,
@@ -61,11 +65,22 @@ export function InvoiceDetailModal({
             )}
             <button
               type="button"
+              data-testid="modal-download-invoice-pdf-btn"
+              onClick={() =>
+                exportClientInvoicePdf(invoice, client, template, complianceConfig)
+              }
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 transition-colors whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Download PDF
+            </button>
+            <button
+              type="button"
               onClick={() => window.print()}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/70 transition-colors whitespace-nowrap"
             >
               <Printer className="w-3.5 h-3.5" />
-              Print / Save PDF
+              Print
             </button>
             <button
               type="button"
@@ -84,6 +99,7 @@ export function InvoiceDetailModal({
             invoice={invoice}
             client={client}
             template={template}
+            complianceConfig={complianceConfig}
           />
         </div>
 

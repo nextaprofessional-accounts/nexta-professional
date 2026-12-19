@@ -12,6 +12,7 @@ import {
   AccountingTask,
   ClientSite,
   DutyLog,
+  InvoiceTemplate,
   PayrollPolicy,
   StaffMember,
   StaffPayrollRecord,
@@ -22,6 +23,7 @@ import {
   formatCurrencyINR,
   generatePayrollCsv,
 } from '../utils/calculations';
+import { exportPayrollStatementPdf } from '../utils/pdfExport';
 import {
   DateRangeFilter,
   DEFAULT_DATE_RANGE_FILTER,
@@ -41,6 +43,7 @@ interface PayrollViewProps {
   dutyLogs: DutyLog[];
   tasks: AccountingTask[];
   policy: PayrollPolicy;
+  invoiceTemplate?: InvoiceTemplate;
   onUpdatePolicy: (partial: Partial<PayrollPolicy>) => void;
   onEditDutyLog: (logId: string, input: EditDutyLogInput) => Promise<void>;
   onDeleteDutyLog: (logId: string) => Promise<void>;
@@ -53,6 +56,7 @@ export function PayrollView({
   dutyLogs,
   tasks,
   policy,
+  invoiceTemplate,
   onUpdatePolicy,
   onEditDutyLog,
   onDeleteDutyLog,
@@ -180,6 +184,25 @@ export function PayrollView({
     );
   };
 
+  const handleExportPdf = () => {
+    const windowLabel =
+      filter.fromDate || filter.toDate
+        ? `${filter.fromDate || 'Start'} to ${filter.toDate || 'Latest'}`
+        : undefined;
+    const filename = exportPayrollStatementPdf(
+      filteredRecords,
+      policy,
+      invoiceTemplate,
+      {
+        departmentLabel: departmentFilter,
+        windowLabel,
+      }
+    );
+    setExportMessage(
+      `Downloaded ${filename} (${filteredRecords.length} staff)`
+    );
+  };
+
   return (
     <div className="space-y-7">
       {/* Summary Header & Actions */}
@@ -213,10 +236,25 @@ export function PayrollView({
           <button
             type="button"
             onClick={handleExportCsv}
-            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-xl hover:bg-blue-700 transition-colors whitespace-nowrap shadow-xs"
+            className="inline-flex items-center gap-2 px-3.5 py-2 text-sm font-medium text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800/70 transition-colors whitespace-nowrap"
           >
             <Download className="w-4 h-4" />
-            Export Payroll CSV
+            Export CSV
+          </button>
+          <button
+            type="button"
+            data-testid="export-payroll-pdf-btn"
+            onClick={handleExportPdf}
+            disabled={filteredRecords.length === 0}
+            title={
+              filteredRecords.length === 0
+                ? 'Add staff payroll entries to export a PDF statement'
+                : 'Download formatted A4 Monthly Payroll Statement PDF'
+            }
+            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-xl hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap shadow-xs"
+          >
+            <FileText className="w-4 h-4" />
+            Export Payroll PDF
           </button>
         </div>
       </div>
@@ -714,6 +752,7 @@ export function PayrollView({
       <PayslipModal
         record={selectedPayslipRecord}
         policy={policy}
+        template={invoiceTemplate}
         onClose={() => setSelectedPayslipStaffId(null)}
       />
 

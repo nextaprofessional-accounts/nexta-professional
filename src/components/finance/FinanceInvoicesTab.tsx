@@ -1,17 +1,19 @@
 import { useMemo, useState } from 'react';
-import { FileText, Palette, Pencil, Trash2 } from 'lucide-react';
-import { ClientInvoice, InvoiceStatus } from '../../types';
+import { Download, FileText, Palette, Pencil, Trash2 } from 'lucide-react';
+import { ClientInvoice, ComplianceConfig, InvoiceStatus } from '../../types';
 import { formatCurrencyINR } from '../../utils/calculations';
 import { ArAgingBuckets, calculateDaysPastDue } from '../../utils/finance';
 
 interface FinanceInvoicesTabProps {
   invoices: ClientInvoice[];
   arAging: ArAgingBuckets;
+  complianceConfig?: ComplianceConfig;
   onUpdateInvoiceStatus: (
     invoiceId: string,
     status: InvoiceStatus
   ) => Promise<void>;
   onSelectInvoice: (invoice: ClientInvoice) => void;
+  onDownloadInvoicePdf?: (invoice: ClientInvoice) => void;
   onEditInvoice: (invoice: ClientInvoice) => void;
   onDeleteInvoice: (invoice: ClientInvoice) => void;
   onCustomizeTemplate?: () => void;
@@ -20,12 +22,17 @@ interface FinanceInvoicesTabProps {
 export function FinanceInvoicesTab({
   invoices,
   arAging,
+  complianceConfig,
   onUpdateInvoiceStatus,
   onSelectInvoice,
+  onDownloadInvoicePdf,
   onEditInvoice,
   onDeleteInvoice,
   onCustomizeTemplate,
 }: FinanceInvoicesTabProps) {
+  const gstEnabled = complianceConfig?.gstEnabled ?? true;
+  const tdsEnabled = complianceConfig?.tdsEnabled ?? true;
+  const showTaxColumnMeta = gstEnabled || tdsEnabled;
   const [invoiceStatusFilter, setInvoiceStatusFilter] = useState<
     'all' | InvoiceStatus
   >('all');
@@ -141,16 +148,17 @@ export function FinanceInvoicesTab({
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/55 text-xs font-medium text-slate-500 dark:text-slate-400">
-                  <th className="py-3.5 pl-6 pr-3">Invoice #</th>
-                  <th className="py-3.5 px-3">Client &amp; Work Scope</th>
-                  <th className="py-3.5 px-3 text-right">Hrs</th>
-                  <th className="py-3.5 px-3 text-right">
-                    Taxable / GST / TDS
+                  <th className="py-3 pl-5 pr-2">Bill #</th>
+                  <th className="py-3 px-2.5">Client &amp; Services</th>
+                  <th className="py-3 px-2.5 text-right">
+                    {showTaxColumnMeta ? 'Fee & Taxes' : 'Bill Amount'}
                   </th>
-                  <th className="py-3.5 px-3 text-right">Net Receivable</th>
-                  <th className="py-3.5 px-3">Dates</th>
-                  <th className="py-3.5 px-3">Status</th>
-                  <th className="py-3.5 pl-3 pr-6 text-right">Actions</th>
+                  <th className="py-3 px-2.5 text-right whitespace-nowrap">
+                    {tdsEnabled ? 'Net Receivable' : 'Receivable'}
+                  </th>
+                  <th className="py-3 px-2.5">Due</th>
+                  <th className="py-3 px-2">Status</th>
+                  <th className="py-3 pl-2 pr-5 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-sm">
@@ -166,7 +174,7 @@ export function FinanceInvoicesTab({
                       data-testid={`invoice-row-${inv.id}`}
                       className="hover:bg-slate-50/60 dark:hover:bg-slate-800/60 transition-colors"
                     >
-                      <td className="py-4 pl-6 pr-3 whitespace-nowrap">
+                      <td className="py-3.5 pl-5 pr-2 whitespace-nowrap">
                         <p className="font-mono font-semibold text-slate-900 dark:text-slate-100 text-xs">
                           {inv.invoiceNumber}
                         </p>
@@ -174,46 +182,51 @@ export function FinanceInvoicesTab({
                           {inv.billingMonth}
                         </p>
                       </td>
-                      <td className="py-4 px-3">
-                        <p className="font-semibold text-slate-900 dark:text-slate-100">
+                      <td className="py-3.5 px-2.5">
+                        <p className="font-semibold text-slate-900 dark:text-slate-100 text-xs sm:text-sm">
                           {inv.clientName}
                         </p>
-                        <p className="text-xs text-slate-500 dark:text-slate-400 max-w-[260px] truncate mt-0.5">
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 max-w-[200px] truncate mt-0.5">
                           {inv.workScope}
                         </p>
                       </td>
-                      <td className="py-4 px-3 text-right font-mono tabular-nums text-xs text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                        {inv.billableHours}h
-                      </td>
-                      <td className="py-4 px-3 text-right font-mono tabular-nums text-xs whitespace-nowrap">
+                      <td className="py-3.5 px-2.5 text-right font-mono tabular-nums text-xs whitespace-nowrap">
                         <p className="text-slate-900 dark:text-slate-100 font-medium">
                           {formatCurrencyINR(inv.subtotal)}
                         </p>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                          +{formatCurrencyINR(inv.gstAmount)} GST · −
-                          {formatCurrencyINR(inv.tdsAmount)} TDS
-                        </p>
+                        {((gstEnabled && inv.gstAmount > 0) ||
+                          (tdsEnabled && inv.tdsAmount > 0)) && (
+                          <p className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                            {[
+                              gstEnabled && inv.gstAmount > 0
+                                ? `+${formatCurrencyINR(inv.gstAmount)}`
+                                : '',
+                              tdsEnabled && inv.tdsAmount > 0
+                                ? `−${formatCurrencyINR(inv.tdsAmount)}`
+                                : '',
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </p>
+                        )}
                       </td>
-                      <td className="py-4 px-3 text-right font-mono tabular-nums font-bold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                      <td className="py-3.5 px-2.5 text-right font-mono tabular-nums text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 whitespace-nowrap">
                         {formatCurrencyINR(inv.netReceivable)}
                       </td>
-                      <td className="py-4 px-3 whitespace-nowrap font-mono tabular-nums text-xs">
-                        <p className="text-slate-700 dark:text-slate-300">Due {inv.dueDate}</p>
-                        <p className="text-[11px] text-slate-400 dark:text-slate-500">
-                          Iss {inv.issueDate}
-                        </p>
+                      <td className="py-3.5 px-2.5 whitespace-nowrap font-mono tabular-nums text-[11px]">
+                        <p className="text-slate-700 dark:text-slate-300">{inv.dueDate}</p>
                         {daysOver > 0 && (
-                          <p className="text-[11px] text-red-700 dark:text-red-400 font-sans font-medium">
+                          <p className="text-[10.5px] text-red-700 dark:text-red-400 font-sans font-medium">
                             {daysOver}d past due
                           </p>
                         )}
                       </td>
-                      <td className="py-4 px-3 whitespace-nowrap">
+                      <td className="py-3.5 px-2 whitespace-nowrap">
                         <span className={`text-xs font-semibold ${st.cls}`}>
                           {st.label}
                         </span>
                       </td>
-                      <td className="py-4 pl-3 pr-6 text-right whitespace-nowrap">
+                      <td className="py-3.5 pl-2 pr-5 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5">
                           <button
                             type="button"
@@ -223,6 +236,19 @@ export function FinanceInvoicesTab({
                             <FileText className="w-3.5 h-3.5" />
                             View
                           </button>
+                          {onDownloadInvoicePdf && (
+                            <button
+                              type="button"
+                              onClick={() => onDownloadInvoicePdf(inv)}
+                              aria-label={`Download PDF for invoice ${inv.invoiceNumber}`}
+                              data-testid={`download-invoice-pdf-${inv.id}`}
+                              title="Download branded PDF invoice"
+                              className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-blue-700 dark:text-blue-300 bg-blue-50/70 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-500/30 rounded-lg hover:bg-blue-100 dark:hover:bg-blue-900/50 transition-colors"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              PDF
+                            </button>
+                          )}
                           {inv.status === 'draft' && (
                             <button
                               type="button"

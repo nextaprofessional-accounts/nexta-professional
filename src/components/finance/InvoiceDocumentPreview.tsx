@@ -1,25 +1,27 @@
 import { useEffect, useState } from 'react';
-import { ClientInvoice, ClientSite, InvoiceTemplate } from '../../types';
+import {
+  ClientInvoice,
+  ClientSite,
+  ComplianceConfig,
+  InvoiceTemplate,
+} from '../../types';
 import { formatCurrencyINR } from '../../utils/calculations';
+import { findTdsOptionByRate } from '../../utils/compliance';
+import { NextaLetterheadLogo } from './NextaLetterheadLogo';
 
 interface InvoiceDocumentPreviewProps {
   invoice: ClientInvoice;
   client?: ClientSite;
   template: InvoiceTemplate;
+  complianceConfig?: ComplianceConfig;
   isSamplePreview?: boolean;
-}
-
-function getInitials(name: string): string {
-  const words = name.trim().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return 'NP';
-  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
-  return `${words[0][0]}${words[1][0]}`.toUpperCase();
 }
 
 export function InvoiceDocumentPreview({
   invoice,
   client,
   template,
+  complianceConfig,
   isSamplePreview = false,
 }: InvoiceDocumentPreviewProps) {
   const [logoError, setLogoError] = useState(false);
@@ -28,7 +30,26 @@ export function InvoiceDocumentPreview({
     setLogoError(false);
   }, [template.logoDataUrl]);
 
-  const accent = template.accentColor || '#1D4ED8';
+  const accent = template.accentColor || '#0F766E';
+  const gstMode = complianceConfig?.gstMode || 'cgst_sgst';
+  const showGst =
+    (complianceConfig?.gstEnabled ?? true) && invoice.gstAmount > 0;
+  const showTds =
+    template.showTdsBreakdown &&
+    (complianceConfig?.tdsEnabled ?? true) &&
+    invoice.tdsAmount > 0;
+  const displayInvoiceTitle =
+    !showGst &&
+    !(complianceConfig?.gstEnabled ?? true) &&
+    template.invoiceTitle === 'GST Tax Invoice'
+      ? 'Invoice'
+      : template.invoiceTitle || (showGst ? 'GST Tax Invoice' : 'Invoice');
+  const matchedTds = complianceConfig
+    ? findTdsOptionByRate(complianceConfig, invoice.tdsRatePct)
+    : undefined;
+  const tdsSectionLabel = matchedTds?.section
+    ? `Sec ${matchedTds.section}`
+    : 'TDS';
   const cgstRate = invoice.gstRatePct / 2;
   const sgstRate = invoice.gstRatePct / 2;
   const cgstAmount = Math.round(invoice.gstAmount / 2);
@@ -53,13 +74,6 @@ export function InvoiceDocumentPreview({
       : template.logoSize === 'lg'
         ? 'h-16 max-w-[240px]'
         : 'h-12 max-w-[190px]';
-
-  const monogramBoxClass =
-    template.logoSize === 'sm'
-      ? 'w-9 h-9 text-xs'
-      : template.logoSize === 'lg'
-        ? 'w-14 h-14 text-lg'
-        : 'w-11 h-11 text-sm';
 
   const contactBits = [template.phone, template.email, template.website].filter(
     (v) => v && v.trim().length > 0
@@ -98,15 +112,12 @@ export function InvoiceDocumentPreview({
       );
     }
     return (
-      <div
-        className={`${monogramBoxClass} rounded-lg font-display font-bold flex items-center justify-center shrink-0 select-none ${
-          onDark ? 'bg-white/15 text-white border border-white/25' : 'text-white'
-        }`}
-        style={onDark ? undefined : { backgroundColor: accent }}
-        aria-hidden="true"
-      >
-        {getInitials(template.companyName)}
-      </div>
+      <NextaLetterheadLogo
+        size={template.logoSize}
+        accentColor={accent}
+        onDark={onDark}
+        companyName={template.companyName}
+      />
     );
   };
 
@@ -163,7 +174,7 @@ export function InvoiceDocumentPreview({
         }`}
         style={onDark ? undefined : { color: accent }}
       >
-        {template.invoiceTitle || 'GST Tax Invoice'}
+        {displayInvoiceTitle}
       </p>
       <p
         className={`text-sm font-mono font-semibold tabular-nums ${
@@ -320,7 +331,9 @@ export function InvoiceDocumentPreview({
                     {invoice.workScope}
                   </p>
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    Professional engagement services for {invoice.billingMonth}.
+                    {template.showHoursColumn
+                      ? `Professional engagement services for ${invoice.billingMonth}.`
+                      : `Agreed professional fee for ${invoice.billingMonth}.`}
                   </p>
                 </td>
                 <td className="py-3.5 px-3 text-right font-mono tabular-nums text-slate-600 whitespace-nowrap">
@@ -405,35 +418,54 @@ export function InvoiceDocumentPreview({
 
           <dl className="space-y-2 text-xs">
             <div className="flex items-center justify-between">
-              <dt className="text-slate-600">Taxable Professional Fees</dt>
+              <dt className="text-slate-600">
+                {showGst ? 'Taxable Professional Fees' : 'Professional Fees'}
+              </dt>
               <dd className="font-mono tabular-nums text-slate-900">
                 {formatCurrencyINR(invoice.subtotal)}
               </dd>
             </div>
-            <div className="flex items-center justify-between">
-              <dt className="text-slate-600">CGST ({cgstRate}%)</dt>
-              <dd className="font-mono tabular-nums text-slate-800">
-                {formatCurrencyINR(cgstAmount)}
-              </dd>
-            </div>
-            <div className="flex items-center justify-between">
-              <dt className="text-slate-600">SGST ({sgstRate}%)</dt>
-              <dd className="font-mono tabular-nums text-slate-800">
-                {formatCurrencyINR(sgstAmount)}
-              </dd>
-            </div>
-            <div className="pt-2 border-t border-slate-200 flex items-center justify-between">
-              <dt className="font-semibold text-slate-900">
-                Gross Invoice Total (Incl. GST)
-              </dt>
-              <dd className="font-mono tabular-nums font-semibold text-slate-900">
-                {formatCurrencyINR(invoice.totalAmount)}
-              </dd>
-            </div>
-            {template.showTdsBreakdown && (
+            {showGst && (
+              gstMode === 'igst' ? (
+                <div className="flex items-center justify-between">
+                  <dt className="text-slate-600">IGST ({invoice.gstRatePct}%)</dt>
+                  <dd className="font-mono tabular-nums text-slate-800">
+                    {formatCurrencyINR(invoice.gstAmount)}
+                  </dd>
+                </div>
+              ) : (
+                <>
+                  <div className="flex items-center justify-between">
+                    <dt className="text-slate-600">CGST ({cgstRate}%)</dt>
+                    <dd className="font-mono tabular-nums text-slate-800">
+                      {formatCurrencyINR(cgstAmount)}
+                    </dd>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <dt className="text-slate-600">SGST ({sgstRate}%)</dt>
+                    <dd className="font-mono tabular-nums text-slate-800">
+                      {formatCurrencyINR(sgstAmount)}
+                    </dd>
+                  </div>
+                </>
+              )
+            )}
+            {(showGst || showTds) && (
+              <div className="pt-2 border-t border-slate-200 flex items-center justify-between">
+                <dt className="font-semibold text-slate-900">
+                  {showGst
+                    ? 'Gross Invoice Total (Incl. GST)'
+                    : 'Total Bill Amount'}
+                </dt>
+                <dd className="font-mono tabular-nums font-semibold text-slate-900">
+                  {formatCurrencyINR(invoice.totalAmount)}
+                </dd>
+              </div>
+            )}
+            {showTds && (
               <div className="flex items-center justify-between">
                 <dt className="text-slate-600">
-                  Less: TDS Deductible (Sec 194J · {invoice.tdsRatePct}%)
+                  Less: TDS Deductible ({tdsSectionLabel} · {invoice.tdsRatePct}%)
                 </dt>
                 <dd className="font-mono tabular-nums text-amber-700">
                   − {formatCurrencyINR(invoice.tdsAmount)}
@@ -453,18 +485,14 @@ export function InvoiceDocumentPreview({
               }
             >
               <dt className="font-semibold text-slate-900 text-xs sm:text-sm">
-                {template.showTdsBreakdown
-                  ? 'Net Cash Payable'
-                  : 'Total Amount Payable'}
+                {showTds ? 'Net Cash Payable' : 'Total Amount Payable'}
               </dt>
               <dd
                 className="font-mono tabular-nums font-bold text-base"
                 style={{ color: accent }}
               >
                 {formatCurrencyINR(
-                  template.showTdsBreakdown
-                    ? invoice.netReceivable
-                    : invoice.totalAmount
+                  showTds ? invoice.netReceivable : invoice.totalAmount
                 )}
               </dd>
             </div>

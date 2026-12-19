@@ -11,11 +11,13 @@ import {
 } from 'recharts';
 import {
   ClientProfitabilityRow,
+  ComplianceConfig,
   DetailedIncomeStatement,
   FinanceSummaryMetrics,
   StaffPayrollRecord,
 } from '../../types';
 import { formatCurrencyINR } from '../../utils/calculations';
+import { getActiveDefaultTdsOption } from '../../utils/compliance';
 import { useTheme } from '../../context/ThemeContext';
 
 interface FinancePnlTabProps {
@@ -24,6 +26,7 @@ interface FinancePnlTabProps {
   incomeStatement: DetailedIncomeStatement;
   clientProfitability: ClientProfitabilityRow[];
   payrollRecords: StaffPayrollRecord[];
+  complianceConfig?: ComplianceConfig;
   onExportIncomeStatementCsv: () => void;
   onNavigateTab: (tab: 'invoices' | 'expenses' | 'ledger' | 'budgets') => void;
 }
@@ -34,10 +37,17 @@ export function FinancePnlTab({
   incomeStatement,
   clientProfitability,
   payrollRecords,
+  complianceConfig,
   onExportIncomeStatementCsv,
   onNavigateTab,
 }: FinancePnlTabProps) {
   const { theme } = useTheme();
+  const gstEnabled = complianceConfig?.gstEnabled ?? true;
+  const tdsEnabled = complianceConfig?.tdsEnabled ?? true;
+  const gstRateLabel = complianceConfig?.gstRatePct ?? 18;
+  const defaultTds = complianceConfig
+    ? getActiveDefaultTdsOption(complianceConfig)
+    : undefined;
   const profitabilityChartData = clientProfitability.map((row) => ({
     name: row.siteCode,
     Revenue: row.billedRevenue,
@@ -84,7 +94,9 @@ export function FinancePnlTab({
                     colSpan={3}
                     className="py-2 pl-5 pr-5 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400"
                   >
-                    I. Operating Revenue by Service Line (Excl. GST)
+                    {gstEnabled
+                      ? 'I. Operating Revenue by Service Line (Excl. GST)'
+                      : 'I. Operating Revenue by Service Line'}
                   </td>
                 </tr>
                 {incomeStatement.serviceLineRevenue.map((row) => (
@@ -403,47 +415,89 @@ export function FinancePnlTab({
         <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
           <div>
             <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              Statutory Tax Position (GST &amp; TDS)
+              {gstEnabled && tdsEnabled
+                ? 'Statutory Tax Position (GST & TDS)'
+                : gstEnabled
+                  ? 'Statutory Tax Position (GST)'
+                  : tdsEnabled
+                    ? 'Statutory Tax Position (TDS)'
+                    : 'Collections Summary'}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Monthly GSTR-3B liability and Form 26AS TDS credit summary.
+              {gstEnabled && tdsEnabled
+                ? 'Monthly GSTR-3B liability and Form 26AS TDS credit summary.'
+                : gstEnabled
+                  ? 'Monthly GSTR-3B liability summary.'
+                  : tdsEnabled
+                    ? 'Form 26AS TDS credit summary (GST is turned off).'
+                    : 'GST and TDS are turned off in Tax & Compliance.'}
             </p>
           </div>
 
-          <dl className="space-y-3 text-xs">
-            <div className="flex items-center justify-between">
-              <dt className="text-slate-600 dark:text-slate-300">Output GST Collected (18%)</dt>
-              <dd className="font-mono tabular-nums font-medium text-slate-900 dark:text-slate-100">
-                {formatCurrencyINR(summary.outputGstTotal)}
-              </dd>
-            </div>
-            <div className="flex items-center justify-between">
-              <dt className="text-slate-600 dark:text-slate-300">Less Input Tax Credit (ITC)</dt>
-              <dd className="font-mono tabular-nums font-medium text-emerald-700 dark:text-emerald-400">
-                − {formatCurrencyINR(summary.inputGstCredit)}
-              </dd>
-            </div>
-            <div className="pt-2.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between">
-              <dt className="font-semibold text-slate-900 dark:text-slate-100">
-                Net GST Payable (Cash Ledger)
-              </dt>
-              <dd className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 text-sm">
-                {formatCurrencyINR(summary.netGstPayable)}
-              </dd>
-            </div>
-            <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between">
-              <dt className="text-slate-600 dark:text-slate-300">
-                TDS Receivable (Sec 194J · 10%)
-              </dt>
-              <dd className="font-mono tabular-nums font-semibold text-blue-700 dark:text-blue-300">
-                {formatCurrencyINR(summary.tdsReceivableTotal)}
-              </dd>
-            </div>
-          </dl>
+          {(gstEnabled || tdsEnabled) && (
+            <dl className="space-y-3 text-xs">
+              {gstEnabled && (
+                <>
+                  <div className="flex items-center justify-between">
+                    <dt className="text-slate-600 dark:text-slate-300">
+                      Output GST Collected ({gstRateLabel}%)
+                    </dt>
+                    <dd className="font-mono tabular-nums font-medium text-slate-900 dark:text-slate-100">
+                      {formatCurrencyINR(summary.outputGstTotal)}
+                    </dd>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <dt className="text-slate-600 dark:text-slate-300">
+                      Less Input Tax Credit (ITC)
+                    </dt>
+                    <dd className="font-mono tabular-nums font-medium text-emerald-700 dark:text-emerald-400">
+                      − {formatCurrencyINR(summary.inputGstCredit)}
+                    </dd>
+                  </div>
+                  <div className="pt-2.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between">
+                    <dt className="font-semibold text-slate-900 dark:text-slate-100">
+                      Net GST Payable (Cash Ledger)
+                    </dt>
+                    <dd className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 text-sm">
+                      {formatCurrencyINR(summary.netGstPayable)}
+                    </dd>
+                  </div>
+                </>
+              )}
+              {tdsEnabled && (
+                <div
+                  className={`flex items-center justify-between ${
+                    gstEnabled
+                      ? 'pt-2.5 border-t border-slate-100 dark:border-slate-800/80'
+                      : ''
+                  }`}
+                >
+                  <dt className="text-slate-600 dark:text-slate-300">
+                    TDS Receivable (
+                    {defaultTds
+                      ? `${defaultTds.section} · ${defaultTds.ratePct}%`
+                      : 'Sec 194J · 10%'}
+                    )
+                  </dt>
+                  <dd className="font-mono tabular-nums font-semibold text-blue-700 dark:text-blue-300">
+                    {formatCurrencyINR(summary.tdsReceivableTotal)}
+                  </dd>
+                </div>
+              )}
+            </dl>
+          )}
 
-          <div className="pt-3 border-t border-slate-100 dark:border-slate-800/80 space-y-1.5">
+          <div
+            className={`${
+              gstEnabled || tdsEnabled
+                ? 'pt-3 border-t border-slate-100 dark:border-slate-800/80'
+                : ''
+            } space-y-1.5`}
+          >
             <div className="flex items-center justify-between text-xs">
-              <span className="text-slate-600 dark:text-slate-300">Cash Realization Ratio</span>
+              <span className="text-slate-600 dark:text-slate-300">
+                Cash Realization Ratio
+              </span>
               <span className="font-mono tabular-nums font-medium text-slate-900 dark:text-slate-100">
                 {summary.collectionRatePct}%
               </span>
@@ -462,7 +516,9 @@ export function FinancePnlTab({
               onClick={() => onNavigateTab('budgets')}
               className="text-xs font-medium text-blue-700 dark:text-blue-300 hover:text-blue-800 dark:hover:text-blue-200 inline-flex items-center gap-1"
             >
-              Open Full GSTR-1 &amp; TDS Register
+              {gstEnabled || tdsEnabled
+                ? 'Open Full Tax & Compliance Register'
+                : 'Open Tax & Compliance Setup'}
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>

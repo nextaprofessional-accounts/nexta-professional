@@ -4,6 +4,7 @@ import {
   Bell,
   CheckSquare,
   Landmark,
+  KeyRound,
   LayoutDashboard,
   LogIn,
   LogOut,
@@ -12,12 +13,21 @@ import {
   Plus,
   Search,
   Settings2,
+  ShieldCheck,
   Trash2,
+  UserCog,
   Wallet,
   X,
 } from 'lucide-react';
 import { NavSection } from './types';
 import { useNextaWorkspace } from './hooks/useNextaWorkspace';
+import {
+  ADMIN_EMAIL,
+  canAccessNav,
+  formatLoginIdentifier,
+  getFirstAllowedNav,
+  ROLE_LABELS,
+} from './utils/accessControl';
 import {
   calculateClientProductivity,
   calculateMonthlyPayroll,
@@ -30,8 +40,12 @@ import { PayrollView } from './components/PayrollView';
 import { FinanceView } from './components/FinanceView';
 import { ReportsView } from './components/ReportsView';
 import { PracticeSetupView } from './components/PracticeSetupView';
+import { UserAccessPanel } from './components/UserAccessPanel';
+import { ComplianceConfigPanel } from './components/finance/ComplianceConfigPanel';
 import { AssignTaskModal } from './components/AssignTaskModal';
+import { ChangePasswordModal } from './components/ChangePasswordModal';
 import { CommandSearchModal } from './components/CommandSearchModal';
+import { LoginScreen } from './components/LoginScreen';
 import { ThemeSwitcher } from './components/ThemeSwitcher';
 import { ToastBar } from './components/ToastBar';
 
@@ -74,24 +88,38 @@ const NAV_ITEMS: NavItemConfig[] = [
   },
   {
     id: 'finance',
-    label: 'Finance & P&L',
-    breadcrumb: 'Finance, Ledger & Tax Suite',
+    label: 'Billing & Accounts',
+    breadcrumb: 'Billing, Ledgers & Tax Setup',
     group: 'finance',
     icon: Landmark,
   },
   {
+    id: 'compliance',
+    label: 'Tax & Compliance',
+    breadcrumb: 'GST, TDS & Compliance Settings',
+    group: 'finance',
+    icon: ShieldCheck,
+  },
+  {
     id: 'reports',
     label: 'Reports',
-    breadcrumb: 'Automated Reporting & Analytics',
+    breadcrumb: 'Reports & Analytics',
     group: 'finance',
     icon: BarChart3,
   },
   {
     id: 'setup',
     label: 'Practice Setup',
-    breadcrumb: 'Client Sites, Staff Roster & Database',
+    breadcrumb: 'Clients, Staff & Tax Settings',
     group: 'operations',
     icon: Settings2,
+  },
+  {
+    id: 'access',
+    label: 'User Access',
+    breadcrumb: 'User Access & Module Permissions',
+    group: 'operations',
+    icon: UserCog,
   },
 ];
 
@@ -123,6 +151,7 @@ export default function App() {
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [assignModalOpen, setAssignModalOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [passwordModalOpen, setPasswordModalOpen] = useState(false);
   const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -155,6 +184,14 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
+
+  // Redirect cleanly whenever current module is disabled for this user
+  useEffect(() => {
+    if (!workspace.effectiveAccess.active) return;
+    if (!canAccessNav(activeNav, workspace.effectiveAccess)) {
+      setActiveNav(getFirstAllowedNav(workspace.effectiveAccess));
+    }
+  }, [activeNav, workspace.effectiveAccess]);
 
   const payrollRecords = useMemo(
     () =>
@@ -239,7 +276,12 @@ export default function App() {
     group: 'operations' | 'finance',
     closeMobile?: () => void
   ) => {
-    const items = NAV_ITEMS.filter((item) => item.group === group);
+    const items = NAV_ITEMS.filter(
+      (item) =>
+        item.group === group &&
+        canAccessNav(item.id, workspace.effectiveAccess)
+    );
+    if (items.length === 0) return null;
     return (
       <div className="space-y-1">
         <p
@@ -306,6 +348,27 @@ export default function App() {
       </div>
     );
   };
+
+  if (!workspace.authReady) {
+    return (
+      <div className="min-h-screen w-full flex flex-col items-center justify-center bg-[var(--app-canvas)] text-slate-600 dark:text-slate-300 gap-3">
+        <NextaBrandMark />
+        <p className="text-sm font-medium">Loading Nexta Professional...</p>
+      </div>
+    );
+  }
+
+  if (!workspace.user) {
+    return (
+      <LoginScreen
+        authError={workspace.authError}
+        onClearError={workspace.clearAuthError}
+        onSignInWithCredentials={workspace.signInWithCredentials}
+        onSendPasswordReset={workspace.sendPasswordReset}
+        onSignInWithGoogle={workspace.signInWithGoogle}
+      />
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[var(--app-canvas)] text-slate-800 dark:text-slate-100 flex flex-col transition-colors duration-200">
@@ -414,24 +477,42 @@ export default function App() {
                     className="text-[11px] truncate"
                     style={{ color: 'var(--app-sidebar-muted)' }}
                   >
-                    {workspace.user.email}
+                    {formatLoginIdentifier(workspace.user.email || '')}
                   </p>
                 </div>
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="text-emerald-300 font-medium">
-                    {workspace.syncingCloud
-                      ? 'Syncing Firestore...'
-                      : 'Cloud Sync Active'}
+                <div className="flex items-center justify-between text-[11px] gap-2">
+                  <span className="text-emerald-300 font-medium truncate">
+                    {workspace.effectiveAccess.isPendingApproval
+                      ? 'Pending Approval'
+                      : workspace.effectiveAccess.isSuspended
+                        ? 'Access Suspended'
+                        : workspace.syncingCloud
+                          ? 'Syncing...'
+                          : `${ROLE_LABELS[workspace.effectiveAccess.role]} · Live`}
                   </span>
-                  <button
-                    type="button"
-                    onClick={workspace.logout}
-                    style={{ color: 'var(--app-sidebar-muted)' }}
-                    className="inline-flex items-center gap-1 hover:text-white font-medium transition-colors"
-                  >
-                    <LogOut className="w-3 h-3" />
-                    Sign out
-                  </button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {workspace.hasPasswordProvider && (
+                      <button
+                        type="button"
+                        onClick={() => setPasswordModalOpen(true)}
+                        title="Change password"
+                        aria-label="Change password"
+                        style={{ color: 'var(--app-sidebar-muted)' }}
+                        className="inline-flex items-center gap-1 hover:text-white font-medium transition-colors"
+                      >
+                        <KeyRound className="w-3 h-3" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={workspace.logout}
+                      style={{ color: 'var(--app-sidebar-muted)' }}
+                      className="inline-flex items-center gap-1 hover:text-white font-medium transition-colors"
+                    >
+                      <LogOut className="w-3 h-3" />
+                      Sign out
+                    </button>
+                  </div>
                 </div>
               </div>
             ) : (
@@ -588,14 +669,16 @@ export default function App() {
                 )}
               </button>
 
-              <button
-                type="button"
-                onClick={() => setAssignModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-xl hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0 shadow-xs"
-              >
-                <Plus className="w-4 h-4" />
-                Assign Duty
-              </button>
+              {canAccessNav('tasks', workspace.effectiveAccess) && (
+                <button
+                  type="button"
+                  onClick={() => setAssignModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-xl hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0 shadow-xs"
+                >
+                  <Plus className="w-4 h-4" />
+                  Assign Duty
+                </button>
+              )}
 
               {/* Notifications Popover */}
               {notificationsOpen && (
@@ -656,7 +739,62 @@ export default function App() {
 
           {/* Main Active View Content */}
           <main className="flex-1 p-5 sm:p-7 lg:p-9 max-w-[1440px] w-full mx-auto">
-            {workspace.user && workspace.legacySeedCount > 0 && (
+            {workspace.user && !workspace.effectiveAccess.active ? (
+              <div className="max-w-lg mx-auto my-12 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center shadow-xs space-y-4">
+                <div className="w-12 h-12 rounded-2xl bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-400 flex items-center justify-center mx-auto">
+                  <ShieldCheck className="w-6 h-6" />
+                </div>
+                {workspace.effectiveAccess.isPendingApproval ? (
+                  <>
+                    <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100">
+                      Access Pending Approval
+                    </h2>
+                    <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                      You signed in as{' '}
+                      <span className="font-semibold text-slate-900 dark:text-slate-100">
+                        {workspace.user.email}
+                      </span>
+                      . Ask your administrator ({ADMIN_EMAIL}) to enable your account and select your modules under{' '}
+                      <span className="font-semibold">User Access</span>.
+                    </p>
+                  </>
+                ) : workspace.effectiveAccess.isSuspended ? (
+                  <>
+                    <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100">
+                      Account Access Disabled
+                    </h2>
+                    <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                      Access for{' '}
+                      <span className="font-semibold text-slate-900 dark:text-slate-100">
+                        {workspace.user.email}
+                      </span>{' '}
+                      is currently turned off. Contact your administrator ({ADMIN_EMAIL}) to restore your permissions.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
+                      Checking your access permissions...
+                    </h2>
+                    <p className="text-sm text-slate-500 dark:text-slate-400">
+                      Please wait a moment while we verify your modules.
+                    </p>
+                  </>
+                )}
+                <div className="pt-2">
+                  <button
+                    type="button"
+                    onClick={workspace.logout}
+                    className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-xl transition-colors"
+                  >
+                    <LogOut className="w-4 h-4" />
+                    Sign out
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+            {workspace.user && workspace.effectiveAccess.isAdmin && workspace.legacySeedCount > 0 && (
               <div className="mb-6 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/80 rounded-2xl px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <p className="text-xs sm:text-sm text-amber-950 dark:text-amber-100">
                   <span className="font-semibold">
@@ -680,7 +818,7 @@ export default function App() {
               </div>
             )}
 
-            {activeNav === 'overview' && (
+            {activeNav === 'overview' && canAccessNav('overview', workspace.effectiveAccess) && (
               <OverviewView
                 staff={workspace.staff}
                 clients={workspace.clients}
@@ -709,7 +847,7 @@ export default function App() {
               />
             )}
 
-            {activeNav === 'tasks' && (
+            {activeNav === 'tasks' && canAccessNav('tasks', workspace.effectiveAccess) && (
               <TasksView
                 tasks={workspace.tasks}
                 staff={workspace.staff}
@@ -736,7 +874,7 @@ export default function App() {
               />
             )}
 
-            {activeNav === 'gps' && (
+            {activeNav === 'gps' && canAccessNav('gps', workspace.effectiveAccess) && (
               <GpsTrackingView
                 staff={workspace.staff}
                 clients={workspace.clients}
@@ -760,7 +898,7 @@ export default function App() {
               />
             )}
 
-            {activeNav === 'payroll' && (
+            {activeNav === 'payroll' && canAccessNav('payroll', workspace.effectiveAccess) && (
               <PayrollView
                 records={payrollRecords}
                 staff={workspace.staff}
@@ -768,6 +906,7 @@ export default function App() {
                 dutyLogs={workspace.dutyLogs}
                 tasks={workspace.tasks}
                 policy={workspace.payrollPolicy}
+                invoiceTemplate={workspace.invoiceTemplate}
                 onUpdatePolicy={workspace.updatePayrollPolicy}
                 onEditDutyLog={async (logId, input) => {
                   await workspace.editDutyLog(logId, input);
@@ -780,7 +919,7 @@ export default function App() {
               />
             )}
 
-            {activeNav === 'finance' && (
+            {activeNav === 'finance' && canAccessNav('finance', workspace.effectiveAccess) && (
               <FinanceView
                 clients={workspace.clients}
                 staff={workspace.staff}
@@ -793,6 +932,15 @@ export default function App() {
                 bankTransactions={workspace.bankTransactions}
                 clientBudgets={workspace.clientBudgets}
                 invoiceTemplate={workspace.invoiceTemplate}
+                complianceConfig={workspace.complianceConfig}
+                onSaveComplianceConfig={async (next) => {
+                  await workspace.saveComplianceConfig(next);
+                  showToast('Tax & compliance settings saved');
+                }}
+                onResetComplianceConfig={async () => {
+                  await workspace.resetComplianceConfig();
+                  showToast('Tax & compliance settings reset to defaults');
+                }}
                 onSaveInvoiceTemplate={async (draft) => {
                   await workspace.saveInvoiceTemplate(draft);
                   showToast('Invoice template & company branding saved');
@@ -803,11 +951,19 @@ export default function App() {
                 }}
                 onCreateInvoice={async (input) => {
                   await workspace.createInvoice(input);
-                  showToast('GST invoice generated and posted to AR ledger');
+                  showToast(
+                    workspace.complianceConfig.gstEnabled
+                      ? 'GST invoice generated and posted to Receivables ledger'
+                      : 'Bill generated and posted to Receivables ledger'
+                  );
                 }}
                 onEditInvoice={async (id, input) => {
                   await workspace.editInvoice(id, input);
-                  showToast('Invoice revised and GST/AR ledger updated');
+                  showToast(
+                    workspace.complianceConfig.gstEnabled
+                      ? 'Bill revised and GST/Receivables ledger updated'
+                      : 'Bill revised and Receivables ledger updated'
+                  );
                 }}
                 onDeleteInvoice={async (id) => {
                   await workspace.deleteInvoice(id);
@@ -873,7 +1029,79 @@ export default function App() {
               />
             )}
 
-            {activeNav === 'reports' && (
+            {activeNav === 'compliance' && canAccessNav('compliance', workspace.effectiveAccess) && (
+              <div className="space-y-6">
+                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                  <div>
+                    <h2 className="text-2xl font-bold text-slate-900 dark:text-slate-100 tracking-tight">
+                      Tax &amp; Compliance
+                    </h2>
+                    <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+                      Turn GST, TDS, and compliance filings completely on or off across billing, invoices, and reports.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-3 bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl divide-x divide-slate-100 dark:divide-slate-800/80 text-xs shrink-0">
+                    <div className="px-4 py-2.5">
+                      <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                        GST
+                      </span>
+                      <span
+                        data-testid="status-gst-summary"
+                        className={`font-semibold ${
+                          workspace.complianceConfig.gstEnabled
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : 'text-slate-500 dark:text-slate-400'
+                        }`}
+                      >
+                        {workspace.complianceConfig.gstEnabled ? 'ON' : 'OFF'}
+                      </span>
+                    </div>
+                    <div className="px-4 py-2.5">
+                      <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                        TDS
+                      </span>
+                      <span
+                        data-testid="status-tds-summary"
+                        className={`font-semibold ${
+                          workspace.complianceConfig.tdsEnabled
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : 'text-slate-500 dark:text-slate-400'
+                        }`}
+                      >
+                        {workspace.complianceConfig.tdsEnabled ? 'ON' : 'OFF'}
+                      </span>
+                    </div>
+                    <div className="px-4 py-2.5">
+                      <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                        Filings
+                      </span>
+                      <span className="font-mono font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
+                        {
+                          workspace.complianceConfig.complianceItems.filter(
+                            (item) => item.enabled
+                          ).length
+                        }
+                        /{workspace.complianceConfig.complianceItems.length}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <ComplianceConfigPanel
+                  config={workspace.complianceConfig}
+                  onSave={async (next) => {
+                    await workspace.saveComplianceConfig(next);
+                    showToast('Tax & compliance settings saved');
+                  }}
+                  onReset={async () => {
+                    await workspace.resetComplianceConfig();
+                    showToast('Tax & compliance settings reset to defaults');
+                  }}
+                />
+              </div>
+            )}
+
+            {activeNav === 'reports' && canAccessNav('reports', workspace.effectiveAccess) && (
               <ReportsView
                 payrollRecords={payrollRecords}
                 clientProductivity={clientProductivity}
@@ -885,7 +1113,7 @@ export default function App() {
               />
             )}
 
-            {activeNav === 'setup' && (
+            {activeNav === 'setup' && canAccessNav('setup', workspace.effectiveAccess) && (
               <PracticeSetupView
                 userEmail={workspace.user?.email || null}
                 syncingCloud={workspace.syncingCloud}
@@ -913,8 +1141,41 @@ export default function App() {
                 onDeleteStaff={workspace.deleteStaff}
                 onPurgeLegacyTestData={workspace.purgeLegacyTestData}
                 onExportBackupJson={workspace.exportWorkspaceBackupJson}
+                complianceConfig={workspace.complianceConfig}
+                onSaveComplianceConfig={workspace.saveComplianceConfig}
+                onResetComplianceConfig={workspace.resetComplianceConfig}
+                isAdmin={workspace.effectiveAccess.isAdmin}
+                isGuestPreview={workspace.effectiveAccess.isGuestPreview}
+                userAccessList={workspace.userAccessList}
+                signedInUsers={workspace.signedInUsers}
+                onSaveUserAccess={workspace.saveUserAccess}
+                onCreateUserWithCredentials={workspace.createUserWithCredentials}
+                onSendPasswordReset={workspace.sendPasswordReset}
+                onToggleUserModule={workspace.toggleUserModule}
+                onToggleUserActive={workspace.toggleUserActive}
+                onUpdateUserRole={workspace.updateUserRole}
+                onDeleteUserAccess={workspace.deleteUserAccess}
                 onToast={showToast}
               />
+            )}
+
+            {activeNav === 'access' && canAccessNav('access', workspace.effectiveAccess) && (
+              <UserAccessPanel
+                userAccessList={workspace.userAccessList}
+                signedInUsers={workspace.signedInUsers}
+                staff={workspace.staff}
+                isGuestPreview={workspace.effectiveAccess.isGuestPreview}
+                onSaveUserAccess={workspace.saveUserAccess}
+                onCreateUserWithCredentials={workspace.createUserWithCredentials}
+                onSendPasswordReset={workspace.sendPasswordReset}
+                onToggleModule={workspace.toggleUserModule}
+                onToggleActive={workspace.toggleUserActive}
+                onUpdateRole={workspace.updateUserRole}
+                onDeleteUserAccess={workspace.deleteUserAccess}
+                onToast={showToast}
+              />
+            )}
+              </>
             )}
           </main>
         </div>
@@ -938,8 +1199,16 @@ export default function App() {
         clients={workspace.clients}
         tasks={workspace.tasks}
         invoices={workspace.invoices}
+        effectiveAccess={workspace.effectiveAccess}
         onNavigate={setActiveNav}
         onOpenAssignModal={() => setAssignModalOpen(true)}
+      />
+
+      <ChangePasswordModal
+        isOpen={passwordModalOpen}
+        onClose={() => setPasswordModalOpen(false)}
+        userLabel={formatLoginIdentifier(workspace.user.email || '')}
+        onChangePassword={workspace.changeOwnPassword}
       />
 
       <ToastBar

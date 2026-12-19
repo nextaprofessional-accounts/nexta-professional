@@ -9,6 +9,7 @@ import {
   LayoutDashboard,
   MapPin,
   Search,
+  ShieldCheck,
   User,
   Wallet,
   X,
@@ -17,9 +18,11 @@ import {
   AccountingTask,
   ClientInvoice,
   ClientSite,
+  EffectiveAccess,
   NavSection,
   StaffMember,
 } from '../types';
+import { canAccessNav } from '../utils/accessControl';
 import { formatCurrencyINR } from '../utils/calculations';
 
 interface CommandSearchModalProps {
@@ -29,6 +32,7 @@ interface CommandSearchModalProps {
   clients: ClientSite[];
   tasks: AccountingTask[];
   invoices: ClientInvoice[];
+  effectiveAccess: EffectiveAccess;
   onNavigate: (section: NavSection) => void;
   onOpenAssignModal: () => void;
 }
@@ -50,6 +54,7 @@ export function CommandSearchModal({
   clients,
   tasks,
   invoices,
+  effectiveAccess,
   onNavigate,
   onOpenAssignModal,
 }: CommandSearchModalProps) {
@@ -73,56 +78,90 @@ export function CommandSearchModal({
   }, [isOpen, onClose]);
 
   const allItems = useMemo<SearchResultItem[]>(() => {
-    const items: SearchResultItem[] = [
-      {
+    const items: SearchResultItem[] = [];
+
+    if (canAccessNav('overview', effectiveAccess)) {
+      items.push({
         id: 'mod-overview',
         group: 'Modules & Actions',
         title: 'Executive Overview',
         subtitle: 'Firm operations, live deployment, and revenue summary',
         icon: LayoutDashboard,
         onSelect: () => onNavigate('overview'),
-      },
-      {
+      });
+    }
+    if (canAccessNav('tasks', effectiveAccess)) {
+      items.push({
         id: 'mod-tasks',
         group: 'Modules & Actions',
         title: 'Tasks & Duties Workspace',
         subtitle: 'Kanban board, progress sliders, and client follow-up register',
         icon: CheckSquare,
         onSelect: () => onNavigate('tasks'),
-      },
-      {
+      });
+    }
+    if (canAccessNav('gps', effectiveAccess)) {
+      items.push({
         id: 'mod-gps',
         group: 'Modules & Actions',
         title: 'Live GPS & Multi-Site Dispatch',
         subtitle: 'Interactive client geofence map, shift check-ins & reallocation',
         icon: MapPin,
         onSelect: () => onNavigate('gps'),
-      },
-      {
+      });
+    }
+    if (canAccessNav('payroll', effectiveAccess)) {
+      items.push({
         id: 'mod-payroll',
         group: 'Modules & Actions',
         title: 'Monthly Payroll & Payslips',
         subtitle: 'Site hours, OT multiplier, performance bonus & printable slips',
         icon: Wallet,
         onSelect: () => onNavigate('payroll'),
-      },
-      {
+      });
+    }
+    if (canAccessNav('finance', effectiveAccess)) {
+      items.push({
         id: 'mod-finance',
         group: 'Modules & Actions',
-        title: 'Finance, P&L & General Ledger',
-        subtitle: 'Income statement, GST invoices, Trial Balance, Banking & Tax',
+        title: 'Billing, P&L & General Ledger',
+        subtitle: 'Income statement, bills, receivables & payables ledgers',
         icon: Landmark,
         onSelect: () => onNavigate('finance'),
-      },
-      {
+      });
+    }
+    if (canAccessNav('compliance', effectiveAccess)) {
+      items.push({
+        id: 'mod-compliance',
+        group: 'Modules & Actions',
+        title: 'Tax & Compliance Settings',
+        subtitle: 'Turn GST, TDS, and compliance filings completely on or off',
+        icon: ShieldCheck,
+        onSelect: () => onNavigate('compliance'),
+      });
+    }
+    if (canAccessNav('reports', effectiveAccess)) {
+      items.push({
         id: 'mod-reports',
         group: 'Modules & Actions',
         title: 'Automated Reports & Analytics',
         subtitle: 'Productivity charts, utilization matrix & CSV exports',
         icon: BarChart3,
         onSelect: () => onNavigate('reports'),
-      },
-      {
+      });
+    }
+    if (canAccessNav('access', effectiveAccess)) {
+      items.push({
+        id: 'mod-access',
+        group: 'Modules & Actions',
+        title: 'User Access & Module Permissions',
+        subtitle: 'Manage staff Google login approval and per-module switches',
+        icon: ShieldCheck,
+        onSelect: () => onNavigate('access'),
+      });
+    }
+    if (canAccessNav('tasks', effectiveAccess)) {
+      items.push({
         id: 'act-assign',
         group: 'Modules & Actions',
         title: 'Assign New Client Accounting Duty',
@@ -130,58 +169,64 @@ export function CommandSearchModal({
         meta: 'Action',
         icon: CheckSquare,
         onSelect: () => onOpenAssignModal(),
-      },
-    ];
-
-    for (const s of staff) {
-      items.push({
-        id: `staff-${s.id}`,
-        group: 'Staff',
-        title: s.name,
-        subtitle: `${s.designation} · ${s.department}`,
-        meta: s.status,
-        icon: User,
-        onSelect: () => onNavigate('gps'),
       });
     }
 
-    for (const c of clients) {
-      items.push({
-        id: `client-${c.id}`,
-        group: 'Client Sites',
-        title: c.name,
-        subtitle: `${c.siteCode} · ${c.workCategory} · ${c.city}`,
-        icon: Building2,
-        onSelect: () => onNavigate('gps'),
-      });
+    if (canAccessNav('gps', effectiveAccess)) {
+      for (const s of staff) {
+        items.push({
+          id: `staff-${s.id}`,
+          group: 'Staff',
+          title: s.name,
+          subtitle: `${s.designation} · ${s.department}`,
+          meta: s.status,
+          icon: User,
+          onSelect: () => onNavigate('gps'),
+        });
+      }
+
+      for (const c of clients) {
+        items.push({
+          id: `client-${c.id}`,
+          group: 'Client Sites',
+          title: c.name,
+          subtitle: `${c.siteCode} · ${c.workCategory} · ${c.city}`,
+          icon: Building2,
+          onSelect: () => onNavigate('gps'),
+        });
+      }
     }
 
-    for (const t of tasks.slice(0, 8)) {
-      items.push({
-        id: `task-${t.id}`,
-        group: 'Tasks',
-        title: t.title,
-        subtitle: `${t.clientName} · ${t.assigneeName}`,
-        meta: `${t.progress}%`,
-        icon: CheckSquare,
-        onSelect: () => onNavigate('tasks'),
-      });
+    if (canAccessNav('tasks', effectiveAccess)) {
+      for (const t of tasks.slice(0, 8)) {
+        items.push({
+          id: `task-${t.id}`,
+          group: 'Tasks',
+          title: t.title,
+          subtitle: `${t.clientName} · ${t.assigneeName}`,
+          meta: `${t.progress}%`,
+          icon: CheckSquare,
+          onSelect: () => onNavigate('tasks'),
+        });
+      }
     }
 
-    for (const inv of invoices.slice(0, 6)) {
-      items.push({
-        id: `inv-${inv.id}`,
-        group: 'Invoices',
-        title: `${inv.invoiceNumber} — ${inv.clientName}`,
-        subtitle: inv.workScope,
-        meta: `${formatCurrencyINR(inv.netReceivable)} · ${inv.status}`,
-        icon: FileText,
-        onSelect: () => onNavigate('finance'),
-      });
+    if (canAccessNav('finance', effectiveAccess)) {
+      for (const inv of invoices.slice(0, 6)) {
+        items.push({
+          id: `inv-${inv.id}`,
+          group: 'Invoices',
+          title: `${inv.invoiceNumber} — ${inv.clientName}`,
+          subtitle: inv.workScope,
+          meta: `${formatCurrencyINR(inv.netReceivable)} · ${inv.status}`,
+          icon: FileText,
+          onSelect: () => onNavigate('finance'),
+        });
+      }
     }
 
     return items;
-  }, [staff, clients, tasks, invoices, onNavigate, onOpenAssignModal]);
+  }, [staff, clients, tasks, invoices, effectiveAccess, onNavigate, onOpenAssignModal]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();

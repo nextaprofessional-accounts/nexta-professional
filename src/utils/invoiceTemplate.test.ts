@@ -21,6 +21,7 @@ test('createDefaultInvoiceTemplate initializes clean ready-to-use defaults', () 
   assert.equal(tpl.gstin, '');
   assert.equal(tpl.bankAccountNumber, '');
   assert.equal(tpl.showLogo, true);
+  assert.equal(tpl.showHoursColumn, false);
 });
 
 test('isValidLogoSource accepts valid PNG/WebP data URIs and HTTPS URLs, and blocks XSS vectors', () => {

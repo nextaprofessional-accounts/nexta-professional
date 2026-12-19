@@ -89,7 +89,7 @@ export function createDefaultInvoiceTemplate(
     showLogo: true,
     showGstinPan: true,
     showBankDetails: true,
-    showHoursColumn: true,
+    showHoursColumn: false,
     showTdsBreakdown: true,
     showSignatory: true,
   };

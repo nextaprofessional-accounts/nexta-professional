@@ -1,8 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  createUserWithEmailAndPassword,
+  EmailAuthProvider,
   onAuthStateChanged,
+  reauthenticateWithCredential,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
+  updatePassword,
+  updateProfile,
   User,
 } from 'firebase/auth';
 import {
@@ -22,26 +30,31 @@ import {
 import {
   auth,
   db,
+  getProvisioningAuth,
   googleProvider,
   handleFirestoreError,
   OperationType,
 } from '../firebase';
 import {
   AccountingTask,
+  AppUserProfile,
   BankAccountId,
   BankTransaction,
   BankTxType,
   ClientBudgetConfig,
   ClientInvoice,
   ClientSite,
+  ComplianceConfig,
   DashboardNotification,
   DutyLog,
+  AccessModuleKey,
   ExpenseCategory,
   ExpenseStatus,
   FinanceExpense,
   InvoiceStatus,
   InvoiceTemplate,
   JournalEntry,
+  ModulePermissions,
   NotificationCategory,
   PaymentMode,
   PayrollPolicy,
@@ -49,9 +62,27 @@ import {
   StaffPresenceStatus,
   TaskPriority,
   TaskStatus,
+  UserAccessRecord,
+  UserRole,
   WorkType,
 } from '../types';
+import {
+  ADMIN_EMAIL,
+  emailToAccessId,
+  getDefaultModulesForRole,
+  isSyntheticLoginEmail,
+  mapAuthErrorMessage,
+  normalizeEmail,
+  resolveEffectiveAccess,
+  resolveLoginEmail,
+  sanitizeUserAccessRecord,
+  validatePassword,
+} from '../utils/accessControl';
 import { formatCurrencyINR, verifyGeofence } from '../utils/calculations';
+import {
+  createDefaultComplianceConfig,
+  sanitizeComplianceConfig,
+} from '../utils/compliance';
 import {
   BANK_ACCOUNT_META,
   calculateInvoiceTotals,
@@ -69,9 +100,66 @@ import {
   todayIsoDate,
 } from '../utils/seedDetection';
 
-const ADMIN_EMAIL = 'nextaprofessional@gmail.com';
+const USER_ACCESS_STORAGE_KEY = 'nexta_user_access_v1';
 const COLLECTION_QUERY_LIMIT = 500;
 const INVOICE_TEMPLATE_STORAGE_KEY = 'nexta_invoice_template_v1';
+const COMPLIANCE_CONFIG_STORAGE_KEY = 'nexta_compliance_config_v1';
+
+function loadLocalComplianceConfig(): ComplianceConfig {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const raw = window.localStorage.getItem(COMPLIANCE_CONFIG_STORAGE_KEY);
+      if (raw) {
+        return sanitizeComplianceConfig(JSON.parse(raw) as Partial<ComplianceConfig>, 'local');
+      }
+    }
+  } catch {
+    // Fall back to defaults
+  }
+  return createDefaultComplianceConfig('local');
+}
+
+function persistLocalComplianceConfig(cfg: ComplianceConfig): void {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(COMPLIANCE_CONFIG_STORAGE_KEY, JSON.stringify(cfg));
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function loadLocalUserAccessList(): UserAccessRecord[] {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const raw = window.localStorage.getItem(USER_ACCESS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as unknown;
+        if (Array.isArray(parsed)) {
+          return parsed
+            .filter(
+              (item): item is Partial<UserAccessRecord> & { email: string } =>
+                Boolean(item && typeof item === 'object' && typeof (item as UserAccessRecord).email === 'string')
+            )
+            .map((item) => sanitizeUserAccessRecord(item, 'local'));
+        }
+      }
+    }
+  } catch {
+    // Fall back to empty list
+  }
+  return [];
+}
+
+function persistLocalUserAccessList(list: UserAccessRecord[]): void {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(USER_ACCESS_STORAGE_KEY, JSON.stringify(list));
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 function loadLocalInvoiceTemplate(): InvoiceTemplate {
   try {
@@ -275,11 +363,32 @@ export interface ClientSiteInput {
   name: string;
   siteCode: string;
   workCategory: WorkType;
+  workCategories?: WorkType[];
+  agreedAmount?: number;
   city: string;
   address: string;
   lat: number;
   lng: number;
   geofenceRadiusMeters: number;
+}
+
+export interface UserAccessInput {
+  email: string;
+  displayName: string;
+  role: UserRole;
+  active: boolean;
+  staffId?: string;
+  linkedUid?: string;
+  modules: ModulePermissions;
+}
+
+export interface CreateUserCredentialsInput {
+  displayName: string;
+  usernameOrEmail: string;
+  password: string;
+  role: UserRole;
+  staffId?: string;
+  modules: ModulePermissions;
 }
 
 export function useNextaWorkspace() {
@@ -305,6 +414,21 @@ export function useNextaWorkspace() {
   const [invoiceTemplate, setInvoiceTemplate] = useState<InvoiceTemplate>(() =>
     loadLocalInvoiceTemplate()
   );
+  const [complianceConfig, setComplianceConfig] = useState<ComplianceConfig>(() =>
+    loadLocalComplianceConfig()
+  );
+  const [userAccessList, setUserAccessList] = useState<UserAccessRecord[]>(() =>
+    loadLocalUserAccessList()
+  );
+  const [signedInUsers, setSignedInUsers] = useState<AppUserProfile[]>([]);
+  const [currentUserAccess, setCurrentUserAccess] = useState<UserAccessRecord | null>(null);
+  const [currentUserPermissionDoc, setCurrentUserPermissionDoc] = useState<{
+    uid: string;
+    role: UserRole;
+    active: boolean;
+    modules: ModulePermissions;
+  } | null>(null);
+  const [accessLoaded, setAccessLoaded] = useState(false);
 
   // Track Firebase Auth state
   useEffect(() => {
@@ -313,6 +437,11 @@ export function useNextaWorkspace() {
       setAuthReady(true);
       if (!currentUser) {
         setCloudLoaded(false);
+        setAccessLoaded(false);
+        setCurrentUserAccess(null);
+        setCurrentUserPermissionDoc(null);
+        setSignedInUsers([]);
+        setUserAccessList(loadLocalUserAccessList());
       }
     });
     return () => unsubscribe();
@@ -364,257 +493,157 @@ export function useNextaWorkspace() {
     }
   }, []);
 
-  // Live Firestore subscriptions when authenticated (strictly bounded, never auto-seeding)
+  // Effective permissions for the active session (guest preview, bootstrapped admin, or approved member)
+  const effectiveAccess = useMemo(() => {
+    const mergedRecord: UserAccessRecord | null = currentUserPermissionDoc
+      ? sanitizeUserAccessRecord({
+          id: currentUserAccess?.id || emailToAccessId(user?.email || 'user@firm.com'),
+          email: currentUserAccess?.email || user?.email || 'user@firm.com',
+          displayName: currentUserAccess?.displayName || user?.displayName || 'Team Member',
+          role: currentUserPermissionDoc.role,
+          active: currentUserPermissionDoc.active,
+          staffId: currentUserAccess?.staffId || '',
+          linkedUid: currentUserPermissionDoc.uid,
+          modules: currentUserPermissionDoc.modules,
+          updatedBy: currentUserAccess?.updatedBy || 'admin',
+        })
+      : currentUserAccess;
+
+    return resolveEffectiveAccess({
+      isAuthenticated: Boolean(user),
+      userEmail: user?.email || null,
+      emailVerified: Boolean(user?.emailVerified),
+      userAccessRecord: mergedRecord,
+      accessLoaded,
+    });
+  }, [user, currentUserAccess, currentUserPermissionDoc, accessLoaded]);
+
+  // Step 1: Initialize user profile & subscribe to access control docs
   useEffect(() => {
     if (!authReady || !user) return;
     const uid = sanitizeId(user.uid);
-    const isBootstrapped = user.email === ADMIN_EMAIL && user.emailVerified;
+    const normalizedEmail = normalizeEmail(user.email || '');
+    const isBootstrapped = normalizedEmail === ADMIN_EMAIL && user.emailVerified;
 
     let cancelled = false;
     const unsubs: Array<() => void> = [];
-    setSyncingCloud(true);
+    setAccessLoaded(false);
 
     ensureUserAndPolicyInitialized(user)
       .then(() => {
         if (cancelled) return;
 
-        const qStaff = isBootstrapped
-          ? query(collection(db, 'staff'), limit(COLLECTION_QUERY_LIMIT))
-          : query(
-              collection(db, 'staff'),
-              where('ownerId', '==', uid),
-              limit(COLLECTION_QUERY_LIMIT)
-            );
-        const qClients = isBootstrapped
-          ? query(collection(db, 'clients'), limit(COLLECTION_QUERY_LIMIT))
-          : query(
-              collection(db, 'clients'),
-              where('managerId', '==', uid),
-              limit(COLLECTION_QUERY_LIMIT)
-            );
-        const qTasks = isBootstrapped
-          ? query(collection(db, 'tasks'), limit(COLLECTION_QUERY_LIMIT))
-          : query(
-              collection(db, 'tasks'),
-              where('managerId', '==', uid),
-              limit(COLLECTION_QUERY_LIMIT)
-            );
-        const qLogs = isBootstrapped
-          ? query(collection(db, 'dutyLogs'), limit(COLLECTION_QUERY_LIMIT))
-          : query(
-              collection(db, 'dutyLogs'),
-              where('managerId', '==', uid),
-              limit(COLLECTION_QUERY_LIMIT)
-            );
-        const qNotifs = isBootstrapped
-          ? query(collection(db, 'notifications'), limit(COLLECTION_QUERY_LIMIT))
-          : query(
-              collection(db, 'notifications'),
-              where('recipientUid', '==', uid),
-              limit(COLLECTION_QUERY_LIMIT)
-            );
-        const qPolicy = isBootstrapped
-          ? query(collection(db, 'payrollSettings'), limit(20))
-          : query(
-              collection(db, 'payrollSettings'),
-              where('managerId', '==', uid),
-              limit(20)
-            );
-        const qInvoices = isBootstrapped
-          ? query(collection(db, 'invoices'), limit(COLLECTION_QUERY_LIMIT))
-          : query(
-              collection(db, 'invoices'),
-              where('managerId', '==', uid),
-              limit(COLLECTION_QUERY_LIMIT)
-            );
-        const qExpenses = isBootstrapped
-          ? query(collection(db, 'expenses'), limit(COLLECTION_QUERY_LIMIT))
-          : query(
-              collection(db, 'expenses'),
-              where('managerId', '==', uid),
-              limit(COLLECTION_QUERY_LIMIT)
-            );
-        const qJournals = isBootstrapped
-          ? query(collection(db, 'journalEntries'), limit(COLLECTION_QUERY_LIMIT))
-          : query(
-              collection(db, 'journalEntries'),
-              where('managerId', '==', uid),
-              limit(COLLECTION_QUERY_LIMIT)
-            );
-        const qBankTxs = isBootstrapped
-          ? query(collection(db, 'bankTransactions'), limit(COLLECTION_QUERY_LIMIT))
-          : query(
-              collection(db, 'bankTransactions'),
-              where('managerId', '==', uid),
-              limit(COLLECTION_QUERY_LIMIT)
-            );
-        const qBudgets = isBootstrapped
-          ? query(collection(db, 'clientBudgets'), limit(COLLECTION_QUERY_LIMIT))
-          : query(
-              collection(db, 'clientBudgets'),
-              where('managerId', '==', uid),
-              limit(COLLECTION_QUERY_LIMIT)
-            );
-        const qInvoiceTemplates = isBootstrapped
-          ? query(collection(db, 'invoiceTemplates'), limit(10))
-          : query(
-              collection(db, 'invoiceTemplates'),
-              where('managerId', '==', uid),
-              limit(10)
-            );
+        if (isBootstrapped) {
+          setAccessLoaded(true);
+          unsubs.push(
+            onSnapshot(
+              query(collection(db, 'userAccess'), limit(COLLECTION_QUERY_LIMIT)),
+              (snap) => {
+                const items = snap.docs
+                  .map((d) =>
+                    sanitizeUserAccessRecord(
+                      d.data() as Partial<UserAccessRecord> & { email: string },
+                      uid
+                    )
+                  )
+                  .sort((a, b) => a.displayName.localeCompare(b.displayName));
+                setUserAccessList(items);
+              },
+              (err) => handleFirestoreError(err, OperationType.LIST, 'userAccess')
+            )
+          );
+          unsubs.push(
+            onSnapshot(
+              query(collection(db, 'users'), limit(COLLECTION_QUERY_LIMIT)),
+              (snap) => {
+                const profiles = snap.docs
+                  .map((d) => {
+                    const data = d.data();
+                    return {
+                      uid: String(data.uid || d.id),
+                      email: normalizeEmail(String(data.email || '')),
+                      displayName: String(data.displayName || 'Team Member'),
+                      role: (data.role || 'staff') as UserRole,
+                    } as AppUserProfile;
+                  })
+                  .filter((p) => p.email.length > 0);
+                setSignedInUsers(profiles);
+              },
+              (err) => handleFirestoreError(err, OperationType.LIST, 'users')
+            )
+          );
+        } else {
+          // Non-admin user: read their own access record by linkedUid (works for Email/Password
+          // users immediately before verification) or by verified email for Google invites.
+          let gotAccess = false;
+          let gotPerm = false;
+          const markLoaded = () => {
+            if (gotAccess && gotPerm) setAccessLoaded(true);
+          };
 
-        unsubs.push(
-          onSnapshot(
-            qStaff,
-            (snap) => {
-              setStaff(snap.docs.map((d) => d.data() as StaffMember));
-              setCloudLoaded(true);
-              setSyncingCloud(false);
-            },
-            (err) => handleFirestoreError(err, OperationType.LIST, 'staff')
-          )
-        );
-        unsubs.push(
-          onSnapshot(
-            qClients,
-            (snap) => {
-              setClients(snap.docs.map((d) => d.data() as ClientSite));
-            },
-            (err) => handleFirestoreError(err, OperationType.LIST, 'clients')
-          )
-        );
-        unsubs.push(
-          onSnapshot(
-            qTasks,
-            (snap) => {
-              setTasks(snap.docs.map((d) => d.data() as AccountingTask));
-            },
-            (err) => handleFirestoreError(err, OperationType.LIST, 'tasks')
-          )
-        );
-        unsubs.push(
-          onSnapshot(
-            qLogs,
-            (snap) => {
-              setDutyLogs(snap.docs.map((d) => d.data() as DutyLog));
-            },
-            (err) => handleFirestoreError(err, OperationType.LIST, 'dutyLogs')
-          )
-        );
-        unsubs.push(
-          onSnapshot(
-            qNotifs,
-            (snap) => {
-              setNotifications(
-                snap.docs.map((d) => {
-                  const raw = d.data();
-                  return {
-                    id: raw.id,
-                    recipientUid: raw.recipientUid,
-                    title: raw.title,
-                    message: raw.message,
-                    category: raw.category as NotificationCategory,
-                    isRead: Boolean(raw.isRead),
-                    relatedSite: raw.relatedSite || '',
-                    timestampLabel: 'Live sync',
-                  };
-                })
+          const accessQuery = user.emailVerified && normalizedEmail
+            ? query(
+                collection(db, 'userAccess'),
+                where('email', '==', normalizedEmail),
+                limit(5)
+              )
+            : query(
+                collection(db, 'userAccess'),
+                where('linkedUid', '==', uid),
+                limit(5)
               );
-            },
-            (err) =>
-              handleFirestoreError(err, OperationType.LIST, 'notifications')
-          )
-        );
-        unsubs.push(
-          onSnapshot(
-            qPolicy,
-            (snap) => {
-              if (!snap.empty) {
-                setPayrollPolicy(snap.docs[0].data() as PayrollPolicy);
-              } else {
-                setPayrollPolicy(createDefaultPayrollPolicy(uid));
+
+          unsubs.push(
+            onSnapshot(
+              accessQuery,
+              (snap) => {
+                if (!snap.empty) {
+                  const data = snap.docs[0].data() as Partial<UserAccessRecord> & { email: string };
+                  setCurrentUserAccess(sanitizeUserAccessRecord(data));
+                } else {
+                  setCurrentUserAccess(null);
+                }
+                gotAccess = true;
+                markLoaded();
+              },
+              () => {
+                setCurrentUserAccess(null);
+                gotAccess = true;
+                markLoaded();
               }
-            },
-            (err) =>
-              handleFirestoreError(err, OperationType.LIST, 'payrollSettings')
-          )
-        );
-        unsubs.push(
-          onSnapshot(
-            qInvoices,
-            (snap) => {
-              setInvoices(snap.docs.map((d) => d.data() as ClientInvoice));
-            },
-            (err) => handleFirestoreError(err, OperationType.LIST, 'invoices')
-          )
-        );
-        unsubs.push(
-          onSnapshot(
-            qExpenses,
-            (snap) => {
-              setExpenses(snap.docs.map((d) => d.data() as FinanceExpense));
-            },
-            (err) => handleFirestoreError(err, OperationType.LIST, 'expenses')
-          )
-        );
-        unsubs.push(
-          onSnapshot(
-            qJournals,
-            (snap) => {
-              setJournalEntries(
-                snap.docs.map((d) => ({
-                  ...(d.data() as JournalEntry),
-                  isSystemGenerated: false,
-                }))
-              );
-            },
-            (err) =>
-              handleFirestoreError(err, OperationType.LIST, 'journalEntries')
-          )
-        );
-        unsubs.push(
-          onSnapshot(
-            qBankTxs,
-            (snap) => {
-              setBankTransactions(
-                snap.docs.map((d) => d.data() as BankTransaction)
-              );
-            },
-            (err) =>
-              handleFirestoreError(err, OperationType.LIST, 'bankTransactions')
-          )
-        );
-        unsubs.push(
-          onSnapshot(
-            qBudgets,
-            (snap) => {
-              setClientBudgets(
-                snap.docs.map((d) => d.data() as ClientBudgetConfig)
-              );
-            },
-            (err) =>
-              handleFirestoreError(err, OperationType.LIST, 'clientBudgets')
-          )
-        );
-        unsubs.push(
-          onSnapshot(
-            qInvoiceTemplates,
-            (snap) => {
-              if (!snap.empty) {
-                const docData = snap.docs[0].data() as Partial<InvoiceTemplate>;
-                const sanitized = sanitizeInvoiceTemplate(docData, uid);
-                setInvoiceTemplate(sanitized);
-                persistLocalInvoiceTemplate(sanitized);
+            )
+          );
+
+          unsubs.push(
+            onSnapshot(
+              doc(db, 'userPermissions', uid),
+              (snap) => {
+                if (snap.exists()) {
+                  const data = snap.data();
+                  setCurrentUserPermissionDoc({
+                    uid,
+                    role: (data.role || 'staff') as UserRole,
+                    active: Boolean(data.active),
+                    modules: data.modules as ModulePermissions,
+                  });
+                } else {
+                  setCurrentUserPermissionDoc(null);
+                }
+                gotPerm = true;
+                markLoaded();
+              },
+              () => {
+                setCurrentUserPermissionDoc(null);
+                gotPerm = true;
+                markLoaded();
               }
-            },
-            (err) =>
-              handleFirestoreError(err, OperationType.LIST, 'invoiceTemplates')
-          )
-        );
+            )
+          );
+        }
       })
       .catch((err) => {
-        console.error('Cloud sync setup error:', err);
-        setSyncingCloud(false);
+        console.error('Access setup error:', err);
+        setAccessLoaded(true);
       });
 
     return () => {
@@ -623,18 +652,338 @@ export function useNextaWorkspace() {
     };
   }, [authReady, user, ensureUserAndPolicyInitialized]);
 
+  // Step 2: Live Firestore subscriptions scoped to granted modules (no PERMISSION_DENIED noise!)
+  useEffect(() => {
+    if (!authReady || !user) return;
+    if (!effectiveAccess.active) {
+      setSyncingCloud(false);
+      return;
+    }
+
+    const uid = sanitizeId(user.uid);
+    const isBootstrapped =
+      normalizeEmail(user.email || '') === ADMIN_EMAIL && user.emailVerified;
+    const isFullAdmin = effectiveAccess.isAdmin;
+    const mods = effectiveAccess.modules;
+    const hasServerPerm = Boolean(currentUserPermissionDoc && currentUserPermissionDoc.active);
+    const useSharedQuery = isBootstrapped || isFullAdmin || hasServerPerm;
+
+    const unsubs: Array<() => void> = [];
+    setSyncingCloud(true);
+
+    // Core staff & clients lookup (readable by all active team members)
+    const qStaff = useSharedQuery
+      ? query(collection(db, 'staff'), limit(COLLECTION_QUERY_LIMIT))
+      : query(collection(db, 'staff'), where('ownerId', '==', uid), limit(COLLECTION_QUERY_LIMIT));
+    const qClients = useSharedQuery
+      ? query(collection(db, 'clients'), limit(COLLECTION_QUERY_LIMIT))
+      : query(collection(db, 'clients'), where('managerId', '==', uid), limit(COLLECTION_QUERY_LIMIT));
+    const qNotifs = isBootstrapped
+      ? query(collection(db, 'notifications'), limit(COLLECTION_QUERY_LIMIT))
+      : query(
+          collection(db, 'notifications'),
+          where('recipientUid', '==', uid),
+          limit(COLLECTION_QUERY_LIMIT)
+        );
+
+    unsubs.push(
+      onSnapshot(
+        qStaff,
+        (snap) => {
+          setStaff(snap.docs.map((d) => d.data() as StaffMember));
+          setCloudLoaded(true);
+          setSyncingCloud(false);
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'staff')
+      )
+    );
+    unsubs.push(
+      onSnapshot(
+        qClients,
+        (snap) => {
+          setClients(snap.docs.map((d) => d.data() as ClientSite));
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'clients')
+      )
+    );
+    unsubs.push(
+      onSnapshot(
+        qNotifs,
+        (snap) => {
+          setNotifications(
+            snap.docs.map((d) => {
+              const raw = d.data();
+              return {
+                id: raw.id,
+                recipientUid: raw.recipientUid,
+                title: raw.title,
+                message: raw.message,
+                category: raw.category as NotificationCategory,
+                isRead: Boolean(raw.isRead),
+                relatedSite: raw.relatedSite || '',
+                timestampLabel: 'Live sync',
+              };
+            })
+          );
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'notifications')
+      )
+    );
+
+    if (isFullAdmin || mods.tasks || mods.overview || mods.payroll || mods.reports) {
+      const qTasks = useSharedQuery
+        ? query(collection(db, 'tasks'), limit(COLLECTION_QUERY_LIMIT))
+        : query(collection(db, 'tasks'), where('managerId', '==', uid), limit(COLLECTION_QUERY_LIMIT));
+      unsubs.push(
+        onSnapshot(
+          qTasks,
+          (snap) => setTasks(snap.docs.map((d) => d.data() as AccountingTask)),
+          (err) => handleFirestoreError(err, OperationType.LIST, 'tasks')
+        )
+      );
+    }
+
+    if (isFullAdmin || mods.gps || mods.overview || mods.payroll || mods.finance || mods.reports) {
+      const qLogs = useSharedQuery
+        ? query(collection(db, 'dutyLogs'), limit(COLLECTION_QUERY_LIMIT))
+        : query(collection(db, 'dutyLogs'), where('managerId', '==', uid), limit(COLLECTION_QUERY_LIMIT));
+      unsubs.push(
+        onSnapshot(
+          qLogs,
+          (snap) => setDutyLogs(snap.docs.map((d) => d.data() as DutyLog)),
+          (err) => handleFirestoreError(err, OperationType.LIST, 'dutyLogs')
+        )
+      );
+    }
+
+    if (isFullAdmin || mods.payroll || mods.overview || mods.finance || mods.reports) {
+      const qPolicy = useSharedQuery
+        ? query(collection(db, 'payrollSettings'), limit(20))
+        : query(collection(db, 'payrollSettings'), where('managerId', '==', uid), limit(20));
+      unsubs.push(
+        onSnapshot(
+          qPolicy,
+          (snap) => {
+            if (!snap.empty) {
+              setPayrollPolicy(snap.docs[0].data() as PayrollPolicy);
+            } else {
+              setPayrollPolicy(createDefaultPayrollPolicy(uid));
+            }
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'payrollSettings')
+        )
+      );
+    }
+
+    if (isFullAdmin || mods.finance || mods.overview) {
+      const qInvoices = useSharedQuery
+        ? query(collection(db, 'invoices'), limit(COLLECTION_QUERY_LIMIT))
+        : query(collection(db, 'invoices'), where('managerId', '==', uid), limit(COLLECTION_QUERY_LIMIT));
+      const qExpenses = useSharedQuery
+        ? query(collection(db, 'expenses'), limit(COLLECTION_QUERY_LIMIT))
+        : query(collection(db, 'expenses'), where('managerId', '==', uid), limit(COLLECTION_QUERY_LIMIT));
+      unsubs.push(
+        onSnapshot(
+          qInvoices,
+          (snap) => setInvoices(snap.docs.map((d) => d.data() as ClientInvoice)),
+          (err) => handleFirestoreError(err, OperationType.LIST, 'invoices')
+        )
+      );
+      unsubs.push(
+        onSnapshot(
+          qExpenses,
+          (snap) => setExpenses(snap.docs.map((d) => d.data() as FinanceExpense)),
+          (err) => handleFirestoreError(err, OperationType.LIST, 'expenses')
+        )
+      );
+    }
+
+    if (isFullAdmin || mods.finance) {
+      const qJournals = useSharedQuery
+        ? query(collection(db, 'journalEntries'), limit(COLLECTION_QUERY_LIMIT))
+        : query(collection(db, 'journalEntries'), where('managerId', '==', uid), limit(COLLECTION_QUERY_LIMIT));
+      const qBankTxs = useSharedQuery
+        ? query(collection(db, 'bankTransactions'), limit(COLLECTION_QUERY_LIMIT))
+        : query(collection(db, 'bankTransactions'), where('managerId', '==', uid), limit(COLLECTION_QUERY_LIMIT));
+      const qBudgets = useSharedQuery
+        ? query(collection(db, 'clientBudgets'), limit(COLLECTION_QUERY_LIMIT))
+        : query(collection(db, 'clientBudgets'), where('managerId', '==', uid), limit(COLLECTION_QUERY_LIMIT));
+      const qInvoiceTemplates = useSharedQuery
+        ? query(collection(db, 'invoiceTemplates'), limit(10))
+        : query(collection(db, 'invoiceTemplates'), where('managerId', '==', uid), limit(10));
+
+      unsubs.push(
+        onSnapshot(
+          qJournals,
+          (snap) =>
+            setJournalEntries(
+              snap.docs.map((d) => ({
+                ...(d.data() as JournalEntry),
+                isSystemGenerated: false,
+              }))
+            ),
+          (err) => handleFirestoreError(err, OperationType.LIST, 'journalEntries')
+        )
+      );
+      unsubs.push(
+        onSnapshot(
+          qBankTxs,
+          (snap) => setBankTransactions(snap.docs.map((d) => d.data() as BankTransaction)),
+          (err) => handleFirestoreError(err, OperationType.LIST, 'bankTransactions')
+        )
+      );
+      unsubs.push(
+        onSnapshot(
+          qBudgets,
+          (snap) => setClientBudgets(snap.docs.map((d) => d.data() as ClientBudgetConfig)),
+          (err) => handleFirestoreError(err, OperationType.LIST, 'clientBudgets')
+        )
+      );
+      unsubs.push(
+        onSnapshot(
+          qInvoiceTemplates,
+          (snap) => {
+            if (!snap.empty) {
+              const docData = snap.docs[0].data() as Partial<InvoiceTemplate>;
+              const sanitized = sanitizeInvoiceTemplate(docData, uid);
+              setInvoiceTemplate(sanitized);
+              persistLocalInvoiceTemplate(sanitized);
+            }
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'invoiceTemplates')
+        )
+      );
+    }
+
+    if (isFullAdmin || mods.compliance || mods.finance || mods.overview) {
+      const qComplianceConfigs = useSharedQuery
+        ? query(collection(db, 'complianceConfigs'), limit(5))
+        : query(collection(db, 'complianceConfigs'), where('managerId', '==', uid), limit(5));
+      unsubs.push(
+        onSnapshot(
+          qComplianceConfigs,
+          (snap) => {
+            if (!snap.empty) {
+              const docData = snap.docs[0].data() as Partial<ComplianceConfig>;
+              const sanitized = sanitizeComplianceConfig(docData, uid);
+              setComplianceConfig(sanitized);
+              persistLocalComplianceConfig(sanitized);
+            }
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'complianceConfigs')
+        )
+      );
+    }
+
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, [authReady, user, effectiveAccess, currentUserPermissionDoc]);
+
+  const clearAuthError = useCallback(() => {
+    setAuthError(null);
+  }, []);
+
   const signInWithGoogle = useCallback(async () => {
     setAuthError(null);
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
-      setAuthError(
-        err instanceof Error
-          ? err.message
-          : 'Unable to sign in with Google. Please try again.'
-      );
+      setAuthError(mapAuthErrorMessage(err));
     }
   }, []);
+
+  const signInWithCredentials = useCallback(
+    async (usernameOrEmail: string, password: string): Promise<{ ok: boolean; error?: string }> => {
+      setAuthError(null);
+      const loginEmail = resolveLoginEmail(usernameOrEmail);
+      if (!loginEmail) {
+        const msg = 'Enter a valid username (3–40 letters/numbers) or email address.';
+        setAuthError(msg);
+        return { ok: false, error: msg };
+      }
+      if (!password) {
+        const msg = 'Enter your password to sign in.';
+        setAuthError(msg);
+        return { ok: false, error: msg };
+      }
+      try {
+        await signInWithEmailAndPassword(auth, loginEmail, password);
+        return { ok: true };
+      } catch (err) {
+        const msg = mapAuthErrorMessage(err);
+        setAuthError(msg);
+        return { ok: false, error: msg };
+      }
+    },
+    []
+  );
+
+  const sendPasswordReset = useCallback(
+    async (usernameOrEmail: string): Promise<{ ok: boolean; message: string }> => {
+      const loginEmail = resolveLoginEmail(usernameOrEmail);
+      if (!loginEmail) {
+        return {
+          ok: false,
+          message: 'Enter a valid email address to receive a reset link.',
+        };
+      }
+      if (isSyntheticLoginEmail(loginEmail)) {
+        return {
+          ok: false,
+          message:
+            'This account uses a short username without a real inbox. Ask the primary admin to update or recreate the password.',
+        };
+      }
+      try {
+        await sendPasswordResetEmail(auth, loginEmail);
+        return {
+          ok: true,
+          message: `Password reset link sent to ${loginEmail}. Check your inbox and spam folder.`,
+        };
+      } catch (err) {
+        return { ok: false, message: mapAuthErrorMessage(err) };
+      }
+    },
+    []
+  );
+
+  const changeOwnPassword = useCallback(
+    async (
+      currentPassword: string,
+      newPassword: string
+    ): Promise<{ ok: boolean; message: string }> => {
+      const activeUser = auth.currentUser;
+      if (!activeUser || !activeUser.email) {
+        return { ok: false, message: 'You must be signed in to change your password.' };
+      }
+      const hasPassword = activeUser.providerData.some(
+        (p) => p.providerId === 'password'
+      );
+      if (!hasPassword) {
+        return {
+          ok: false,
+          message: 'Your account uses Google Sign-In. Manage your password in your Google Account settings.',
+        };
+      }
+      if (!currentPassword) {
+        return { ok: false, message: 'Enter your current password.' };
+      }
+      const pwError = validatePassword(newPassword);
+      if (pwError) {
+        return { ok: false, message: pwError };
+      }
+      try {
+        const cred = EmailAuthProvider.credential(activeUser.email, currentPassword);
+        await reauthenticateWithCredential(activeUser, cred);
+        await updatePassword(activeUser, newPassword);
+        return { ok: true, message: 'Your password has been updated.' };
+      } catch (err) {
+        return { ok: false, message: mapAuthErrorMessage(err) };
+      }
+    },
+    []
+  );
 
   const logout = useCallback(async () => {
     await signOut(auth);
@@ -652,6 +1001,7 @@ export function useNextaWorkspace() {
     setNotifications([]);
     setPayrollPolicy(createDefaultPayrollPolicy('local'));
     setInvoiceTemplate(loadLocalInvoiceTemplate());
+    setComplianceConfig(loadLocalComplianceConfig());
   }, []);
 
   const pushNotification = useCallback(
@@ -1218,6 +1568,71 @@ export function useNextaWorkspace() {
     const fresh = createDefaultInvoiceTemplate(uid);
     await saveInvoiceTemplate(fresh);
   }, [user, saveInvoiceTemplate]);
+
+  const saveComplianceConfig = useCallback(
+    async (draft: Partial<ComplianceConfig>) => {
+      const uid = user ? sanitizeId(user.uid) : 'local';
+      const configId = user
+        ? sanitizeId(
+            complianceConfig.id?.startsWith('cmp_cfg_') && !complianceConfig.id.includes('local')
+              ? complianceConfig.id
+              : `cmp_cfg_${uid.slice(0, 16)}`
+          )
+        : 'cmp_cfg_local';
+      const sanitized = sanitizeComplianceConfig(
+        {
+          ...complianceConfig,
+          ...draft,
+          id: configId,
+          managerId: uid,
+        },
+        uid
+      );
+
+      setComplianceConfig(sanitized);
+      persistLocalComplianceConfig(sanitized);
+
+      if (user) {
+        try {
+          const ref = doc(db, 'complianceConfigs', configId);
+          const existingSnap = await getDoc(ref);
+          if (existingSnap.exists()) {
+            const { id: _id, managerId: _mgr, ...updatableFields } = sanitized;
+            await updateDoc(ref, {
+              ...updatableFields,
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            await setDoc(ref, {
+              ...sanitized,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+        } catch (err) {
+          handleFirestoreError(
+            err,
+            OperationType.WRITE,
+            `complianceConfigs/${configId}`
+          );
+        }
+      }
+
+      await pushNotification(
+        'Tax & Compliance Settings Saved',
+        `Updated GST (${sanitized.gstEnabled ? `${sanitized.gstRatePct}% ${sanitized.gstMode.toUpperCase()}` : 'Off'}) and TDS configuration.`,
+        'finance',
+        'Tax & Compliance'
+      );
+    },
+    [complianceConfig, user, pushNotification]
+  );
+
+  const resetComplianceConfig = useCallback(async () => {
+    const uid = user ? sanitizeId(user.uid) : 'local';
+    const fresh = createDefaultComplianceConfig(uid);
+    await saveComplianceConfig(fresh);
+  }, [user, saveComplianceConfig]);
 
   const updateInvoiceStatus = useCallback(
     async (invoiceId: string, status: InvoiceStatus) => {
@@ -1825,7 +2240,7 @@ export function useNextaWorkspace() {
       if (!existing || !client) return;
 
       const cleanSubtotal = Math.max(0, Math.round(input.subtotal));
-      const cleanHours = Math.max(0.5, Number(input.billableHours));
+      const cleanHours = Math.max(0, Math.min(5000, Number(input.billableHours) || 0));
       const totals = calculateInvoiceTotals(
         cleanSubtotal,
         input.gstRatePct,
@@ -2286,11 +2701,22 @@ export function useNextaWorkspace() {
         Math.min(10000, Math.round(Number(input.geofenceRadiusMeters) || 300))
       );
 
+      const cleanCategories: WorkType[] =
+        Array.isArray(input.workCategories) && input.workCategories.length > 0
+          ? Array.from(new Set(input.workCategories)).slice(0, 10)
+          : [input.workCategory];
+      const cleanAgreedAmount = Math.max(
+        0,
+        Math.min(100000000, Math.round(Number(input.agreedAmount) || 0))
+      );
+
       const newClient: ClientSite = {
         id,
         name: clampStr(input.name, 120),
         siteCode: clampStr(input.siteCode.toUpperCase(), 32),
-        workCategory: input.workCategory,
+        workCategory: cleanCategories[0],
+        workCategories: cleanCategories,
+        agreedAmount: cleanAgreedAmount,
         city: clampStr(input.city, 80),
         address: clampStr(input.address, 240),
         lat: Number(cleanLat.toFixed(6)),
@@ -2335,10 +2761,21 @@ export function useNextaWorkspace() {
         Math.min(10000, Math.round(Number(input.geofenceRadiusMeters) || 300))
       );
 
+      const cleanCategories: WorkType[] =
+        Array.isArray(input.workCategories) && input.workCategories.length > 0
+          ? Array.from(new Set(input.workCategories)).slice(0, 10)
+          : [input.workCategory];
+      const cleanAgreedAmount = Math.max(
+        0,
+        Math.min(100000000, Math.round(Number(input.agreedAmount) || 0))
+      );
+
       const patch = {
         name: clampStr(input.name, 120),
         siteCode: clampStr(input.siteCode.toUpperCase(), 32),
-        workCategory: input.workCategory,
+        workCategory: cleanCategories[0],
+        workCategories: cleanCategories,
+        agreedAmount: cleanAgreedAmount,
         city: clampStr(input.city, 80),
         address: clampStr(input.address, 240),
         lat: Number(cleanLat.toFixed(6)),
@@ -2532,6 +2969,7 @@ export function useNextaWorkspace() {
         accountEmail: user?.email || 'local-session',
         payrollPolicy,
         invoiceTemplate,
+        complianceConfig,
         collections: {
           clients,
           staff,
@@ -2552,6 +2990,7 @@ export function useNextaWorkspace() {
     user?.email,
     payrollPolicy,
     invoiceTemplate,
+    complianceConfig,
     clients,
     staff,
     tasks,
@@ -2564,14 +3003,345 @@ export function useNextaWorkspace() {
     notifications,
   ]);
 
+  // --- Admin User Access & Per-Module Permissions Management ---
+  const saveUserAccess = useCallback(
+    async (input: UserAccessInput) => {
+      const normalizedEmail = normalizeEmail(input.email);
+      if (!normalizedEmail) return;
+      const accessId = emailToAccessId(normalizedEmail);
+      const adminUid = user ? sanitizeId(user.uid) : 'local';
+      const matchingUser = signedInUsers.find(
+        (p) => normalizeEmail(p.email) === normalizedEmail
+      );
+      const linkedUid = input.linkedUid || matchingUser?.uid || '';
+      const cleanRecord = sanitizeUserAccessRecord(
+        {
+          id: accessId,
+          email: normalizedEmail,
+          displayName: input.displayName,
+          role: input.role,
+          active: input.active,
+          staffId: input.staffId || '',
+          linkedUid,
+          modules: input.modules,
+          updatedBy: adminUid,
+        },
+        adminUid
+      );
+
+      setUserAccessList((prev) => {
+        const exists = prev.some((r) => r.id === cleanRecord.id);
+        const next = exists
+          ? prev.map((r) => (r.id === cleanRecord.id ? cleanRecord : r))
+          : [...prev, cleanRecord];
+        next.sort((a, b) => a.displayName.localeCompare(b.displayName));
+        if (!user) persistLocalUserAccessList(next);
+        return next;
+      });
+
+      if (user && effectiveAccess.isAdmin) {
+        try {
+          const accessRef = doc(db, 'userAccess', cleanRecord.id);
+          const accessSnap = await getDoc(accessRef);
+          const batch = writeBatch(db);
+          if (accessSnap.exists()) {
+            batch.update(accessRef, {
+              displayName: cleanRecord.displayName,
+              role: cleanRecord.role,
+              active: cleanRecord.active,
+              staffId: cleanRecord.staffId,
+              linkedUid: cleanRecord.linkedUid,
+              modules: cleanRecord.modules,
+              updatedBy: adminUid,
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            batch.set(accessRef, {
+              ...cleanRecord,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+
+          if (linkedUid) {
+            const safeLinkedUid = sanitizeId(linkedUid);
+            const permRef = doc(db, 'userPermissions', safeLinkedUid);
+            const permSnap = await getDoc(permRef);
+            if (permSnap.exists()) {
+              batch.update(permRef, {
+                accessId: cleanRecord.id,
+                role: cleanRecord.role,
+                active: cleanRecord.active,
+                modules: cleanRecord.modules,
+                updatedBy: adminUid,
+                updatedAt: serverTimestamp(),
+              });
+            } else {
+              batch.set(permRef, {
+                uid: safeLinkedUid,
+                accessId: cleanRecord.id,
+                email: cleanRecord.email,
+                role: cleanRecord.role,
+                active: cleanRecord.active,
+                modules: cleanRecord.modules,
+                updatedBy: adminUid,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+            }
+          }
+
+          await batch.commit();
+
+          // Keep /admins synced when bootstrapped admin promotes/demotes a linked user
+          if (
+            linkedUid &&
+            normalizeEmail(user.email || '') === ADMIN_EMAIL &&
+            user.emailVerified
+          ) {
+            const safeLinkedUid = sanitizeId(linkedUid);
+            const adminRef = doc(db, 'admins', safeLinkedUid);
+            if (cleanRecord.role === 'admin' && cleanRecord.active) {
+              const adminSnap = await getDoc(adminRef);
+              if (!adminSnap.exists()) {
+                await setDoc(adminRef, {
+                  uid: safeLinkedUid,
+                  email: cleanRecord.email,
+                  displayName: cleanRecord.displayName,
+                  role: 'admin',
+                  createdAt: serverTimestamp(),
+                  updatedAt: serverTimestamp(),
+                });
+              }
+            } else {
+              const adminSnap = await getDoc(adminRef);
+              if (adminSnap.exists()) {
+                await deleteDoc(adminRef);
+              }
+            }
+          }
+        } catch (err) {
+          handleFirestoreError(err, OperationType.WRITE, `userAccess/${cleanRecord.id}`);
+        }
+      }
+    },
+    [user, signedInUsers, effectiveAccess.isAdmin]
+  );
+
+  const toggleUserModule = useCallback(
+    async (accessId: string, moduleKey: AccessModuleKey, enabled: boolean) => {
+      const target = userAccessList.find((r) => r.id === accessId);
+      if (!target || target.role === 'admin') return;
+      await saveUserAccess({
+        email: target.email,
+        displayName: target.displayName,
+        role: target.role,
+        active: target.active,
+        staffId: target.staffId,
+        linkedUid: target.linkedUid,
+        modules: {
+          ...target.modules,
+          [moduleKey]: enabled,
+        },
+      });
+    },
+    [userAccessList, saveUserAccess]
+  );
+
+  const toggleUserActive = useCallback(
+    async (accessId: string, active: boolean) => {
+      const target = userAccessList.find((r) => r.id === accessId);
+      if (!target) return;
+      await saveUserAccess({
+        email: target.email,
+        displayName: target.displayName,
+        role: target.role,
+        active,
+        staffId: target.staffId,
+        linkedUid: target.linkedUid,
+        modules: target.modules,
+      });
+    },
+    [userAccessList, saveUserAccess]
+  );
+
+  const updateUserRole = useCallback(
+    async (accessId: string, role: UserRole) => {
+      const target = userAccessList.find((r) => r.id === accessId);
+      if (!target) return;
+      await saveUserAccess({
+        email: target.email,
+        displayName: target.displayName,
+        role,
+        active: target.active,
+        staffId: target.staffId,
+        linkedUid: target.linkedUid,
+        modules: getDefaultModulesForRole(role),
+      });
+    },
+    [userAccessList, saveUserAccess]
+  );
+
+  const deleteUserAccess = useCallback(
+    async (accessId: string) => {
+      const target = userAccessList.find((r) => r.id === accessId);
+      setUserAccessList((prev) => {
+        const next = prev.filter((r) => r.id !== accessId);
+        if (!user) persistLocalUserAccessList(next);
+        return next;
+      });
+      if (user && effectiveAccess.isAdmin) {
+        try {
+          const batch = writeBatch(db);
+          batch.delete(doc(db, 'userAccess', accessId));
+          if (target?.linkedUid) {
+            batch.delete(doc(db, 'userPermissions', sanitizeId(target.linkedUid)));
+          }
+          await batch.commit();
+          if (
+            target?.linkedUid &&
+            normalizeEmail(user.email || '') === ADMIN_EMAIL &&
+            user.emailVerified
+          ) {
+            const adminRef = doc(db, 'admins', sanitizeId(target.linkedUid));
+            const snap = await getDoc(adminRef);
+            if (snap.exists()) await deleteDoc(adminRef);
+          }
+        } catch (err) {
+          handleFirestoreError(err, OperationType.DELETE, `userAccess/${accessId}`);
+        }
+      }
+    },
+    [userAccessList, user, effectiveAccess.isAdmin]
+  );
+
+  // Auto-link any pre-added email invite once that staff member signs in via Google
+  useEffect(() => {
+    if (!user || !effectiveAccess.isAdmin || signedInUsers.length === 0 || userAccessList.length === 0) {
+      return;
+    }
+    const pendingLinks = userAccessList.filter((rec) => {
+      if (rec.linkedUid) return false;
+      return signedInUsers.some((p) => normalizeEmail(p.email) === rec.email);
+    });
+    if (pendingLinks.length === 0) return;
+
+    pendingLinks.forEach((rec) => {
+      const matched = signedInUsers.find((p) => normalizeEmail(p.email) === rec.email);
+      if (!matched) return;
+      void saveUserAccess({
+        email: rec.email,
+        displayName: rec.displayName || matched.displayName,
+        role: rec.role,
+        active: rec.active,
+        staffId: rec.staffId,
+        linkedUid: matched.uid,
+        modules: rec.modules,
+      });
+    });
+  }, [user, effectiveAccess.isAdmin, signedInUsers, userAccessList, saveUserAccess]);
+
+  const createUserWithCredentials = useCallback(
+    async (
+      input: CreateUserCredentialsInput
+    ): Promise<{ ok: boolean; email?: string; error?: string }> => {
+      const loginEmail = resolveLoginEmail(input.usernameOrEmail);
+      if (!loginEmail) {
+        return {
+          ok: false,
+          error: 'Enter a valid username (3–40 letters/numbers) or email address.',
+        };
+      }
+      if (loginEmail === ADMIN_EMAIL) {
+        return {
+          ok: false,
+          error: 'The primary admin account already has full access.',
+        };
+      }
+      const pwError = validatePassword(input.password);
+      if (pwError) {
+        return { ok: false, error: pwError };
+      }
+      const cleanName =
+        input.displayName.trim().slice(0, 100) || loginEmail.split('@')[0];
+
+      if (!user || !effectiveAccess.isAdmin) {
+        return {
+          ok: false,
+          error: 'Only an admin can create user login accounts.',
+        };
+      }
+
+      try {
+        const secondaryAuth = await getProvisioningAuth();
+        const cred = await createUserWithEmailAndPassword(
+          secondaryAuth,
+          loginEmail,
+          input.password
+        );
+        try {
+          await updateProfile(cred.user, { displayName: cleanName });
+        } catch {
+          // Non-fatal profile display name update
+        }
+        if (!isSyntheticLoginEmail(loginEmail)) {
+          try {
+            await sendEmailVerification(cred.user);
+          } catch {
+            // Non-fatal verification email attempt
+          }
+        }
+        const createdUid = cred.user.uid;
+        await signOut(secondaryAuth);
+
+        await saveUserAccess({
+          email: loginEmail,
+          displayName: cleanName,
+          role: input.role,
+          active: true,
+          staffId: input.staffId || '',
+          linkedUid: createdUid,
+          modules:
+            input.role === 'admin'
+              ? getDefaultModulesForRole('admin')
+              : input.modules,
+        });
+
+        return { ok: true, email: loginEmail };
+      } catch (err) {
+        return { ok: false, error: mapAuthErrorMessage(err) };
+      }
+    },
+    [user, effectiveAccess.isAdmin, saveUserAccess]
+  );
+
+  const hasPasswordProvider = useMemo(
+    () => Boolean(user?.providerData?.some((p) => p.providerId === 'password')),
+    [user]
+  );
+
   return {
     user,
     authReady,
     authError,
+    clearAuthError,
     syncingCloud,
     cloudLoaded,
+    hasPasswordProvider,
     signInWithGoogle,
+    signInWithCredentials,
+    sendPasswordReset,
+    changeOwnPassword,
     logout,
+    effectiveAccess,
+    userAccessList,
+    signedInUsers,
+    saveUserAccess,
+    createUserWithCredentials,
+    toggleUserModule,
+    toggleUserActive,
+    updateUserRole,
+    deleteUserAccess,
     staff,
     clients,
     tasks,
@@ -2584,6 +3354,7 @@ export function useNextaWorkspace() {
     notifications,
     payrollPolicy,
     invoiceTemplate,
+    complianceConfig,
     legacySeedCount: legacySeedScan.totalCount,
     legacySeedIdsByCollection: legacySeedScan.idsByCollection,
     purgeLegacyTestData,
@@ -2606,6 +3377,8 @@ export function useNextaWorkspace() {
     updatePayrollPolicy,
     saveInvoiceTemplate,
     resetInvoiceTemplate,
+    saveComplianceConfig,
+    resetComplianceConfig,
     createInvoice,
     editInvoice,
     deleteInvoice,
