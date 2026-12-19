@@ -46,6 +46,8 @@
         "name": { "type": "string", "minLength": 1, "maxLength": 120 },
         "siteCode": { "type": "string", "minLength": 2, "maxLength": 32 },
         "workCategory": { "type": "string", "maxLength": 80 },
+        "workCategories": { "type": "array", "maxItems": 10, "items": { "type": "string", "maxLength": 80 } },
+        "agreedAmount": { "type": "number" },
         "city": { "type": "string", "maxLength": 80 },
         "address": { "type": "string", "maxLength": 240 },
         "lat": { "type": "number" },
@@ -341,6 +343,95 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "ComplianceConfig": {
+      "title": "ComplianceConfig",
+      "description": "Configurable GST, TDS section/rate options, income tax provision percentage, and statutory compliance checklist items.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "managerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "gstEnabled": { "type": "boolean" },
+        "gstRatePct": { "type": "number" },
+        "gstMode": { "type": "string", "enum": ["cgst_sgst", "igst"] },
+        "sacCode": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "tdsEnabled": { "type": "boolean" },
+        "defaultTdsOptionId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "tdsOptions": { "type": "array", "maxItems": 15 },
+        "incomeTaxRatePct": { "type": "number" },
+        "complianceItems": { "type": "array", "maxItems": 20 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "managerId",
+        "gstEnabled",
+        "gstRatePct",
+        "gstMode",
+        "sacCode",
+        "tdsEnabled",
+        "defaultTdsOptionId",
+        "tdsOptions",
+        "incomeTaxRatePct",
+        "complianceItems",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserAccess": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "role": { "type": "string", "enum": ["admin", "manager", "staff"] },
+        "active": { "type": "boolean" },
+        "staffId": { "type": "string", "maxLength": 128 },
+        "linkedUid": { "type": "string", "maxLength": 128 },
+        "modules": { "type": "object" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "email",
+        "displayName",
+        "role",
+        "active",
+        "staffId",
+        "linkedUid",
+        "modules",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserPermission": {
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "accessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "role": { "type": "string", "enum": ["admin", "manager", "staff"] },
+        "active": { "type": "boolean" },
+        "modules": { "type": "object" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "accessId",
+        "email",
+        "role",
+        "active",
+        "modules",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -351,6 +442,14 @@
     "/admins/{adminId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
       "description": "Trusted admin allowlist records managed by administrators."
+    },
+    "/userAccess/{accessId}": {
+      "schema": { "$ref": "#/entities/UserAccess" },
+      "description": "Admin-managed email allowlist and per-module access matrix for staff and managers."
+    },
+    "/userPermissions/{userId}": {
+      "schema": { "$ref": "#/entities/UserPermission" },
+      "description": "Server-enforced UID-keyed module permissions synced by admin from /userAccess."
     },
     "/staff/{staffId}": {
       "schema": { "$ref": "#/entities/StaffMember" },
@@ -399,6 +498,10 @@
     "/invoiceTemplates/{templateId}": {
       "schema": { "$ref": "#/entities/InvoiceTemplate" },
       "description": "Customizable firm invoice branding, uploaded logo, company details, and layout settings."
+    },
+    "/complianceConfigs/{configId}": {
+      "schema": { "$ref": "#/entities/ComplianceConfig" },
+      "description": "Editable GST, TDS sections/rates, corporate tax rate, and statutory compliance setup."
     }
   }
 }

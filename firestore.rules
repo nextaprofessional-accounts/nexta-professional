@@ -34,13 +34,24 @@ service cloud.firestore {
 
     function isAdmin() {
       return isBootstrappedAdmin() || (
-        isVerifiedUser() &&
+        isSignedIn() &&
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
 
     function isOwner(userId) {
-      return isVerifiedUser() && request.auth.uid == userId;
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function hasActiveUserAccess() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/userPermissions/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/userPermissions/$(request.auth.uid)).data.active == true;
+    }
+
+    function hasModuleAccess(moduleKey) {
+      return hasActiveUserAccess() &&
+        get(/databases/$(database)/documents/userPermissions/$(request.auth.uid)).data.modules[moduleKey] == true;
     }
 
     // --- Validation Blueprints (Pillar 2) ---
@@ -77,11 +88,13 @@ service cloud.firestore {
 
     function isValidClientSite(data) {
       return data.keys().hasAll(['id', 'name', 'siteCode', 'workCategory', 'city', 'address', 'lat', 'lng', 'geofenceRadiusMeters', 'managerId', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'name', 'siteCode', 'workCategory', 'city', 'address', 'lat', 'lng', 'geofenceRadiusMeters', 'managerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'name', 'siteCode', 'workCategory', 'workCategories', 'agreedAmount', 'city', 'address', 'lat', 'lng', 'geofenceRadiusMeters', 'managerId', 'createdAt', 'updatedAt']) &&
         isValidId(data.id) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
         data.siteCode is string && data.siteCode.size() >= 2 && data.siteCode.size() <= 32 &&
         data.workCategory is string && data.workCategory.size() >= 1 && data.workCategory.size() <= 80 &&
+        (!('workCategories' in data) || (data.workCategories is list && data.workCategories.size() >= 1 && data.workCategories.size() <= 10)) &&
+        (!('agreedAmount' in data) || (data.agreedAmount is number && data.agreedAmount >= 0 && data.agreedAmount <= 100000000)) &&
         data.city is string && data.city.size() >= 1 && data.city.size() <= 80 &&
         data.address is string && data.address.size() >= 1 && data.address.size() <= 240 &&
         data.lat is number && data.lat >= -90 && data.lat <= 90 &&
@@ -328,12 +341,96 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidComplianceConfig(data) {
+      return data.keys().hasAll([
+          'id', 'managerId', 'gstEnabled', 'gstRatePct', 'gstMode', 'sacCode',
+          'tdsEnabled', 'defaultTdsOptionId', 'tdsOptions', 'incomeTaxRatePct',
+          'complianceItems', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'managerId', 'gstEnabled', 'gstRatePct', 'gstMode', 'sacCode',
+          'tdsEnabled', 'defaultTdsOptionId', 'tdsOptions', 'incomeTaxRatePct',
+          'complianceItems', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.managerId) &&
+        data.gstEnabled is bool &&
+        data.gstRatePct is number && data.gstRatePct >= 0 && data.gstRatePct <= 28 &&
+        data.gstMode in ['cgst_sgst', 'igst'] &&
+        data.sacCode is string && data.sacCode.size() >= 1 && data.sacCode.size() <= 16 &&
+        data.tdsEnabled is bool &&
+        data.defaultTdsOptionId is string && data.defaultTdsOptionId.size() >= 1 && data.defaultTdsOptionId.size() <= 64 &&
+        data.tdsOptions is list && data.tdsOptions.size() >= 1 && data.tdsOptions.size() <= 15 &&
+        data.incomeTaxRatePct is number && data.incomeTaxRatePct >= 0 && data.incomeTaxRatePct <= 50 &&
+        data.complianceItems is list && data.complianceItems.size() <= 20 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidModulePermissions(modules) {
+      return modules is map &&
+        modules.keys().hasAll(['overview', 'tasks', 'gps', 'payroll', 'finance', 'compliance', 'reports', 'setup']) &&
+        modules.keys().hasOnly(['overview', 'tasks', 'gps', 'payroll', 'finance', 'compliance', 'reports', 'setup']) &&
+        modules.overview is bool &&
+        modules.tasks is bool &&
+        modules.gps is bool &&
+        modules.payroll is bool &&
+        modules.finance is bool &&
+        modules.compliance is bool &&
+        modules.reports is bool &&
+        modules.setup is bool;
+    }
+
+    function isValidUserAccess(data) {
+      return data.keys().hasAll([
+          'id', 'email', 'displayName', 'role', 'active',
+          'staffId', 'linkedUid', 'modules', 'updatedBy',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'email', 'displayName', 'role', 'active',
+          'staffId', 'linkedUid', 'modules', 'updatedBy',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        data.role in ['admin', 'manager', 'staff'] &&
+        data.active is bool &&
+        data.staffId is string && data.staffId.size() <= 128 &&
+        data.linkedUid is string && data.linkedUid.size() <= 128 &&
+        isValidModulePermissions(data.modules) &&
+        isValidId(data.updatedBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserPermission(data) {
+      return data.keys().hasAll([
+          'uid', 'accessId', 'email', 'role', 'active',
+          'modules', 'updatedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'accessId', 'email', 'role', 'active',
+          'modules', 'updatedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        isValidId(data.accessId) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.role in ['admin', 'manager', 'staff'] &&
+        data.active is bool &&
+        isValidModulePermissions(data.modules) &&
+        isValidId(data.updatedBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
 
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isBootstrappedAdmin();
-      allow create: if isVerifiedUser() &&
+      allow create: if isSignedIn() &&
         isValidId(userId) &&
         isValidUserProfile(incoming()) &&
         incoming().uid == request.auth.uid &&
@@ -341,7 +438,7 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         (isAdmin() || incoming().role == 'staff');
-      allow update: if isVerifiedUser() &&
+      allow update: if isSignedIn() &&
         isValidId(userId) &&
         isValidUserProfile(incoming()) &&
         incoming().uid == existing().uid &&
@@ -365,42 +462,92 @@ service cloud.firestore {
       allow delete: if isValidId(adminId) && isBootstrappedAdmin();
     }
 
+    match /userAccess/{accessId} {
+      allow get: if isValidId(accessId) && (
+        isAdmin() ||
+        (isVerifiedUser() && existing().email == request.auth.token.email) ||
+        (isSignedIn() && existing().linkedUid == request.auth.uid)
+      );
+      allow list: if isBootstrappedAdmin() ||
+        (isVerifiedUser() && existing().email == request.auth.token.email) ||
+        (isSignedIn() && existing().linkedUid == request.auth.uid);
+      allow create: if isAdmin() &&
+        isValidId(accessId) &&
+        isValidUserAccess(incoming()) &&
+        incoming().id == accessId &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(accessId) &&
+        isValidUserAccess(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(accessId) && isAdmin();
+    }
+
+    match /userPermissions/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isBootstrappedAdmin();
+      allow create: if isAdmin() &&
+        isValidId(userId) &&
+        isValidUserPermission(incoming()) &&
+        incoming().uid == userId &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(userId) &&
+        isValidUserPermission(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
     match /staff/{staffId} {
-      allow get: if isValidId(staffId) && (isAdmin() || (isVerifiedUser() && existing().ownerId == request.auth.uid));
-      allow list: if isVerifiedUser() && (isBootstrappedAdmin() || existing().ownerId == request.auth.uid);
-      allow create: if isVerifiedUser() &&
+      allow get: if isValidId(staffId) && (isAdmin() || hasActiveUserAccess() || (isSignedIn() && existing().ownerId == request.auth.uid));
+      allow list: if isSignedIn() && (isBootstrappedAdmin() || hasActiveUserAccess() || existing().ownerId == request.auth.uid);
+      allow create: if isSignedIn() &&
         isValidId(staffId) &&
         isValidStaffMember(incoming()) &&
         incoming().id == staffId &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
-        (isAdmin() || incoming().ownerId == request.auth.uid);
-      allow update: if isVerifiedUser() &&
+        (isAdmin() || hasModuleAccess('setup') || incoming().ownerId == request.auth.uid);
+      allow update: if isSignedIn() &&
         isValidId(staffId) &&
         isValidStaffMember(incoming()) &&
         incoming().id == existing().id &&
         incoming().ownerId == existing().ownerId &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
-          isAdmin() || (
-            existing().ownerId == request.auth.uid &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'designation', 'department', 'avatarUrl', 'baseSalary', 'hourlyRate', 'status', 'currentSiteId', 'currentLat', 'currentLng', 'lastCheckInAt', 'updatedAt'])
-          )
+          isAdmin() ||
+          ((hasModuleAccess('setup') || existing().ownerId == request.auth.uid) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'designation', 'department', 'avatarUrl', 'baseSalary', 'hourlyRate', 'status', 'currentSiteId', 'currentLat', 'currentLng', 'lastCheckInAt', 'updatedAt'])) ||
+          (hasModuleAccess('gps') &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'currentSiteId', 'currentLat', 'currentLng', 'lastCheckInAt', 'updatedAt']))
         );
-      allow delete: if isValidId(staffId) && (isAdmin() || (isVerifiedUser() && existing().ownerId == request.auth.uid));
+      allow delete: if isValidId(staffId) && (isAdmin() || hasModuleAccess('setup') || (isSignedIn() && existing().ownerId == request.auth.uid));
     }
 
     match /clients/{clientId} {
-      allow get: if isValidId(clientId) && (isAdmin() || existing().managerId == request.auth.uid);
-      allow list: if isVerifiedUser() && (isBootstrappedAdmin() || existing().managerId == request.auth.uid);
-      allow create: if isVerifiedUser() &&
+      allow get: if isValidId(clientId) && (isAdmin() || hasActiveUserAccess() || existing().managerId == request.auth.uid);
+      allow list: if isSignedIn() && (isBootstrappedAdmin() || hasActiveUserAccess() || existing().managerId == request.auth.uid);
+      allow create: if isSignedIn() &&
         isValidId(clientId) &&
         isValidClientSite(incoming()) &&
         incoming().id == clientId &&
         incoming().managerId == request.auth.uid &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
-      allow update: if isVerifiedUser() &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || hasModuleAccess('setup'));
+      allow update: if isSignedIn() &&
         isValidId(clientId) &&
         isValidClientSite(incoming()) &&
         incoming().id == existing().id &&
@@ -408,26 +555,27 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
           isAdmin() || (
-            existing().managerId == request.auth.uid &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'siteCode', 'workCategory', 'city', 'address', 'lat', 'lng', 'geofenceRadiusMeters', 'updatedAt'])
+            (existing().managerId == request.auth.uid || hasModuleAccess('setup')) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'siteCode', 'workCategory', 'workCategories', 'agreedAmount', 'city', 'address', 'lat', 'lng', 'geofenceRadiusMeters', 'updatedAt'])
           )
         );
-      allow delete: if isValidId(clientId) && (isAdmin() || existing().managerId == request.auth.uid);
+      allow delete: if isValidId(clientId) && (isAdmin() || hasModuleAccess('setup') || existing().managerId == request.auth.uid);
     }
 
     match /tasks/{taskId} {
-      allow get: if isValidId(taskId) && (isAdmin() || existing().assigneeUid == request.auth.uid || existing().managerId == request.auth.uid);
-      allow list: if isVerifiedUser() && (isBootstrappedAdmin() || existing().assigneeUid == request.auth.uid || existing().managerId == request.auth.uid);
-      allow create: if isVerifiedUser() &&
+      allow get: if isValidId(taskId) && (isAdmin() || existing().assigneeUid == request.auth.uid || existing().managerId == request.auth.uid || hasModuleAccess('tasks') || hasModuleAccess('overview') || hasModuleAccess('payroll') || hasModuleAccess('reports'));
+      allow list: if isSignedIn() && (isBootstrappedAdmin() || existing().assigneeUid == request.auth.uid || existing().managerId == request.auth.uid || hasModuleAccess('tasks') || hasModuleAccess('overview') || hasModuleAccess('payroll') || hasModuleAccess('reports'));
+      allow create: if isSignedIn() &&
         isValidId(taskId) &&
         isValidAccountingTask(incoming()) &&
         incoming().id == taskId &&
         incoming().managerId == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
+        (isAdmin() || hasModuleAccess('tasks')) &&
         exists(/databases/$(database)/documents/clients/$(incoming().clientId)) &&
         exists(/databases/$(database)/documents/staff/$(incoming().assigneeId));
-      allow update: if isVerifiedUser() &&
+      allow update: if isSignedIn() &&
         isValidId(taskId) &&
         isValidAccountingTask(incoming()) &&
         incoming().id == existing().id &&
@@ -435,28 +583,28 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
           isAdmin() ||
-          (existing().managerId == request.auth.uid &&
+          ((existing().managerId == request.auth.uid || hasModuleAccess('tasks')) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['title', 'clientId', 'clientName', 'workType', 'assigneeId', 'assigneeUid', 'assigneeName', 'status', 'progress', 'priority', 'estimatedHours', 'loggedHours', 'qualityScore', 'dueDate', 'updatedAt'])) ||
           (existing().assigneeUid == request.auth.uid &&
             existing().status != 'completed' &&
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'progress', 'loggedHours', 'updatedAt']))
         );
-      allow delete: if isValidId(taskId) && (isAdmin() || existing().managerId == request.auth.uid);
+      allow delete: if isValidId(taskId) && (isAdmin() || existing().managerId == request.auth.uid || hasModuleAccess('tasks'));
     }
 
     match /dutyLogs/{logId} {
-      allow get: if isValidId(logId) && (isAdmin() || existing().staffUid == request.auth.uid || existing().managerId == request.auth.uid);
-      allow list: if isVerifiedUser() && (isBootstrappedAdmin() || existing().staffUid == request.auth.uid || existing().managerId == request.auth.uid);
-      allow create: if isVerifiedUser() &&
+      allow get: if isValidId(logId) && (isAdmin() || existing().staffUid == request.auth.uid || existing().managerId == request.auth.uid || hasModuleAccess('gps') || hasModuleAccess('overview') || hasModuleAccess('payroll') || hasModuleAccess('finance') || hasModuleAccess('reports'));
+      allow list: if isSignedIn() && (isBootstrappedAdmin() || existing().staffUid == request.auth.uid || existing().managerId == request.auth.uid || hasModuleAccess('gps') || hasModuleAccess('overview') || hasModuleAccess('payroll') || hasModuleAccess('finance') || hasModuleAccess('reports'));
+      allow create: if isSignedIn() &&
         isValidId(logId) &&
         isValidDutyLog(incoming()) &&
         incoming().id == logId &&
-        (isAdmin() || incoming().staffUid == request.auth.uid || incoming().managerId == request.auth.uid) &&
+        (isAdmin() || hasModuleAccess('gps') || incoming().staffUid == request.auth.uid || incoming().managerId == request.auth.uid) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         exists(/databases/$(database)/documents/clients/$(incoming().clientId)) &&
         exists(/databases/$(database)/documents/staff/$(incoming().staffId));
-      allow update: if isVerifiedUser() &&
+      allow update: if isSignedIn() &&
         isValidId(logId) &&
         isValidDutyLog(incoming()) &&
         incoming().id == existing().id &&
@@ -466,26 +614,26 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
           isAdmin() ||
-          (existing().managerId == request.auth.uid &&
+          ((existing().managerId == request.auth.uid || hasModuleAccess('gps')) &&
             exists(/databases/$(database)/documents/clients/$(incoming().clientId)) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['clientId', 'clientName', 'workDate', 'checkInTime', 'checkOutTime', 'hoursWorked', 'lat', 'lng', 'distanceMeters', 'geofenceVerified', 'notes', 'updatedAt'])) ||
           (existing().staffUid == request.auth.uid &&
             incoming().diff(existing()).affectedKeys().hasOnly(['checkOutTime', 'hoursWorked', 'notes', 'updatedAt']))
         );
-      allow delete: if isValidId(logId) && (isAdmin() || existing().managerId == request.auth.uid);
+      allow delete: if isValidId(logId) && (isAdmin() || existing().managerId == request.auth.uid || hasModuleAccess('gps'));
     }
 
     match /notifications/{notificationId} {
       allow get: if isValidId(notificationId) && (isAdmin() || existing().recipientUid == request.auth.uid);
-      allow list: if isVerifiedUser() && (isBootstrappedAdmin() || existing().recipientUid == request.auth.uid);
-      allow create: if isVerifiedUser() &&
+      allow list: if isSignedIn() && (isBootstrappedAdmin() || existing().recipientUid == request.auth.uid);
+      allow create: if isSignedIn() &&
         isValidId(notificationId) &&
         isValidNotification(incoming()) &&
         incoming().id == notificationId &&
         (isAdmin() || incoming().recipientUid == request.auth.uid) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
-      allow update: if isVerifiedUser() &&
+      allow update: if isSignedIn() &&
         isValidId(notificationId) &&
         isValidNotification(incoming()) &&
         incoming().id == existing().id &&
@@ -501,16 +649,16 @@ service cloud.firestore {
     }
 
     match /payrollSettings/{settingId} {
-      allow get: if isValidId(settingId) && (isAdmin() || existing().managerId == request.auth.uid);
-      allow list: if isVerifiedUser() && (isBootstrappedAdmin() || existing().managerId == request.auth.uid);
-      allow create: if isVerifiedUser() &&
+      allow get: if isValidId(settingId) && (isAdmin() || existing().managerId == request.auth.uid || hasModuleAccess('payroll') || hasModuleAccess('overview') || hasModuleAccess('finance') || hasModuleAccess('reports'));
+      allow list: if isSignedIn() && (isBootstrappedAdmin() || existing().managerId == request.auth.uid || hasModuleAccess('payroll') || hasModuleAccess('overview') || hasModuleAccess('finance') || hasModuleAccess('reports'));
+      allow create: if isSignedIn() &&
         isValidId(settingId) &&
         isValidPayrollPolicy(incoming()) &&
         incoming().id == settingId &&
         incoming().managerId == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
-      allow update: if isVerifiedUser() &&
+      allow update: if isSignedIn() &&
         isValidId(settingId) &&
         isValidPayrollPolicy(incoming()) &&
         incoming().id == existing().id &&
@@ -518,7 +666,7 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
           isAdmin() || (
-            existing().managerId == request.auth.uid &&
+            (existing().managerId == request.auth.uid || hasModuleAccess('payroll')) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['monthKey', 'overtimeThresholdHours', 'overtimeMultiplier', 'multiSiteAllowancePerSite', 'bonusTierHighPct', 'bonusTierMidPct', 'updatedAt'])
           )
         );
@@ -526,17 +674,18 @@ service cloud.firestore {
     }
 
     match /invoices/{invoiceId} {
-      allow get: if isValidId(invoiceId) && (isAdmin() || existing().managerId == request.auth.uid);
-      allow list: if isVerifiedUser() && (isBootstrappedAdmin() || existing().managerId == request.auth.uid);
-      allow create: if isVerifiedUser() &&
+      allow get: if isValidId(invoiceId) && (isAdmin() || existing().managerId == request.auth.uid || hasModuleAccess('finance') || hasModuleAccess('overview'));
+      allow list: if isSignedIn() && (isBootstrappedAdmin() || existing().managerId == request.auth.uid || hasModuleAccess('finance') || hasModuleAccess('overview'));
+      allow create: if isSignedIn() &&
         isValidId(invoiceId) &&
         isValidClientInvoice(incoming()) &&
         incoming().id == invoiceId &&
         incoming().managerId == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
+        (isAdmin() || hasModuleAccess('finance')) &&
         exists(/databases/$(database)/documents/clients/$(incoming().clientId));
-      allow update: if isVerifiedUser() &&
+      allow update: if isSignedIn() &&
         isValidId(invoiceId) &&
         isValidClientInvoice(incoming()) &&
         incoming().id == existing().id &&
@@ -544,28 +693,29 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
           isAdmin() || (
-            existing().managerId == request.auth.uid &&
+            (existing().managerId == request.auth.uid || hasModuleAccess('finance')) &&
             existing().status != 'paid' &&
             exists(/databases/$(database)/documents/clients/$(incoming().clientId)) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['clientId', 'clientName', 'billingMonth', 'issueDate', 'status', 'paidDate', 'workScope', 'billableHours', 'subtotal', 'gstRatePct', 'gstAmount', 'tdsRatePct', 'tdsAmount', 'totalAmount', 'netReceivable', 'dueDate', 'updatedAt'])
           )
         );
-      allow delete: if isValidId(invoiceId) && (isAdmin() || (existing().managerId == request.auth.uid && existing().status != 'paid'));
+      allow delete: if isValidId(invoiceId) && (isAdmin() || ((existing().managerId == request.auth.uid || hasModuleAccess('finance')) && existing().status != 'paid'));
     }
 
     match /expenses/{expenseId} {
-      allow get: if isValidId(expenseId) && (isAdmin() || existing().managerId == request.auth.uid);
-      allow list: if isVerifiedUser() && (isBootstrappedAdmin() || existing().managerId == request.auth.uid);
-      allow create: if isVerifiedUser() &&
+      allow get: if isValidId(expenseId) && (isAdmin() || existing().managerId == request.auth.uid || hasModuleAccess('finance') || hasModuleAccess('overview'));
+      allow list: if isSignedIn() && (isBootstrappedAdmin() || existing().managerId == request.auth.uid || hasModuleAccess('finance') || hasModuleAccess('overview'));
+      allow create: if isSignedIn() &&
         isValidId(expenseId) &&
         isValidFinanceExpense(incoming()) &&
         incoming().id == expenseId &&
         incoming().managerId == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
+        (isAdmin() || hasModuleAccess('finance')) &&
         exists(/databases/$(database)/documents/clients/$(incoming().clientId)) &&
         exists(/databases/$(database)/documents/staff/$(incoming().staffId));
-      allow update: if isVerifiedUser() &&
+      allow update: if isSignedIn() &&
         isValidId(expenseId) &&
         isValidFinanceExpense(incoming()) &&
         incoming().id == existing().id &&
@@ -573,28 +723,29 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
           isAdmin() || (
-            existing().managerId == request.auth.uid &&
+            (existing().managerId == request.auth.uid || hasModuleAccess('finance')) &&
             !(existing().status in ['reimbursed', 'rejected']) &&
             exists(/databases/$(database)/documents/clients/$(incoming().clientId)) &&
             exists(/databases/$(database)/documents/staff/$(incoming().staffId)) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'staffId', 'staffName', 'clientId', 'clientName', 'expenseDate', 'amount', 'gstItcAmount', 'reimbursable', 'status', 'notes', 'updatedAt'])
           )
         );
-      allow delete: if isValidId(expenseId) && (isAdmin() || (existing().managerId == request.auth.uid && existing().status == 'pending'));
+      allow delete: if isValidId(expenseId) && (isAdmin() || ((existing().managerId == request.auth.uid || hasModuleAccess('finance')) && existing().status == 'pending'));
     }
 
     match /journalEntries/{entryId} {
-      allow get: if isValidId(entryId) && (isAdmin() || existing().managerId == request.auth.uid);
-      allow list: if isVerifiedUser() && (isBootstrappedAdmin() || existing().managerId == request.auth.uid);
-      allow create: if isVerifiedUser() &&
+      allow get: if isValidId(entryId) && (isAdmin() || existing().managerId == request.auth.uid || hasModuleAccess('finance'));
+      allow list: if isSignedIn() && (isBootstrappedAdmin() || existing().managerId == request.auth.uid || hasModuleAccess('finance'));
+      allow create: if isSignedIn() &&
         isValidId(entryId) &&
         isValidJournalEntry(incoming()) &&
         incoming().id == entryId &&
         incoming().managerId == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
+        (isAdmin() || hasModuleAccess('finance')) &&
         exists(/databases/$(database)/documents/clients/$(incoming().clientId));
-      allow update: if isVerifiedUser() &&
+      allow update: if isSignedIn() &&
         isValidId(entryId) &&
         isValidJournalEntry(incoming()) &&
         incoming().id == existing().id &&
@@ -602,26 +753,27 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
           isAdmin() || (
-            existing().managerId == request.auth.uid &&
+            (existing().managerId == request.auth.uid || hasModuleAccess('finance')) &&
             existing().status != 'reversed' &&
             exists(/databases/$(database)/documents/clients/$(incoming().clientId)) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['entryDate', 'narration', 'debitAccountCode', 'debitAccountName', 'creditAccountCode', 'creditAccountName', 'amount', 'clientId', 'clientName', 'status', 'updatedAt'])
           )
         );
-      allow delete: if isValidId(entryId) && (isAdmin() || (existing().managerId == request.auth.uid && existing().status != 'reversed' && existing().referenceType == 'manual'));
+      allow delete: if isValidId(entryId) && (isAdmin() || ((existing().managerId == request.auth.uid || hasModuleAccess('finance')) && existing().status != 'reversed' && existing().referenceType == 'manual'));
     }
 
     match /bankTransactions/{txId} {
-      allow get: if isValidId(txId) && (isAdmin() || existing().managerId == request.auth.uid);
-      allow list: if isVerifiedUser() && (isBootstrappedAdmin() || existing().managerId == request.auth.uid);
-      allow create: if isVerifiedUser() &&
+      allow get: if isValidId(txId) && (isAdmin() || existing().managerId == request.auth.uid || hasModuleAccess('finance'));
+      allow list: if isSignedIn() && (isBootstrappedAdmin() || existing().managerId == request.auth.uid || hasModuleAccess('finance'));
+      allow create: if isSignedIn() &&
         isValidId(txId) &&
         isValidBankTransaction(incoming()) &&
         incoming().id == txId &&
         incoming().managerId == request.auth.uid &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
-      allow update: if isVerifiedUser() &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || hasModuleAccess('finance'));
+      allow update: if isSignedIn() &&
         isValidId(txId) &&
         isValidBankTransaction(incoming()) &&
         incoming().id == existing().id &&
@@ -629,26 +781,27 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
           isAdmin() || (
-            existing().managerId == request.auth.uid &&
+            (existing().managerId == request.auth.uid || hasModuleAccess('finance')) &&
             existing().reconciled == false &&
             incoming().diff(existing()).affectedKeys().hasOnly(['accountId', 'accountName', 'txDate', 'txType', 'amount', 'counterparty', 'category', 'paymentMode', 'referenceNumber', 'reconciled', 'notes', 'updatedAt'])
           )
         );
-      allow delete: if isValidId(txId) && (isAdmin() || (existing().managerId == request.auth.uid && existing().reconciled == false));
+      allow delete: if isValidId(txId) && (isAdmin() || ((existing().managerId == request.auth.uid || hasModuleAccess('finance')) && existing().reconciled == false));
     }
 
     match /clientBudgets/{budgetId} {
-      allow get: if isValidId(budgetId) && (isAdmin() || (isVerifiedUser() && existing().managerId == request.auth.uid));
-      allow list: if isVerifiedUser() && (isBootstrappedAdmin() || existing().managerId == request.auth.uid);
-      allow create: if isVerifiedUser() &&
+      allow get: if isValidId(budgetId) && (isAdmin() || (isSignedIn() && existing().managerId == request.auth.uid) || hasModuleAccess('finance'));
+      allow list: if isSignedIn() && (isBootstrappedAdmin() || existing().managerId == request.auth.uid || hasModuleAccess('finance'));
+      allow create: if isSignedIn() &&
         isValidId(budgetId) &&
         isValidClientBudget(incoming()) &&
         incoming().id == budgetId &&
         incoming().managerId == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
+        (isAdmin() || hasModuleAccess('finance')) &&
         exists(/databases/$(database)/documents/clients/$(incoming().clientId));
-      allow update: if isVerifiedUser() &&
+      allow update: if isSignedIn() &&
         isValidId(budgetId) &&
         isValidClientBudget(incoming()) &&
         incoming().id == existing().id &&
@@ -657,24 +810,25 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
           isAdmin() || (
-            existing().managerId == request.auth.uid &&
+            (existing().managerId == request.auth.uid || hasModuleAccess('finance')) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['monthlyFeeTarget', 'budgetedHours', 'updatedAt'])
           )
         );
-      allow delete: if isValidId(budgetId) && (isAdmin() || (isVerifiedUser() && existing().managerId == request.auth.uid));
+      allow delete: if isValidId(budgetId) && (isAdmin() || (isSignedIn() && existing().managerId == request.auth.uid) || hasModuleAccess('finance'));
     }
 
     match /invoiceTemplates/{templateId} {
-      allow get: if isValidId(templateId) && (isAdmin() || (isVerifiedUser() && existing().managerId == request.auth.uid));
-      allow list: if isVerifiedUser() && (isBootstrappedAdmin() || existing().managerId == request.auth.uid);
-      allow create: if isVerifiedUser() &&
+      allow get: if isValidId(templateId) && (isAdmin() || (isSignedIn() && existing().managerId == request.auth.uid) || hasModuleAccess('finance'));
+      allow list: if isSignedIn() && (isBootstrappedAdmin() || existing().managerId == request.auth.uid || hasModuleAccess('finance'));
+      allow create: if isSignedIn() &&
         isValidId(templateId) &&
         isValidInvoiceTemplate(incoming()) &&
         incoming().id == templateId &&
         incoming().managerId == request.auth.uid &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
-      allow update: if isVerifiedUser() &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || hasModuleAccess('finance'));
+      allow update: if isSignedIn() &&
         isValidId(templateId) &&
         isValidInvoiceTemplate(incoming()) &&
         incoming().id == existing().id &&
@@ -682,7 +836,7 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
           isAdmin() || (
-            existing().managerId == request.auth.uid &&
+            (existing().managerId == request.auth.uid || hasModuleAccess('finance')) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'layout', 'accentColor', 'logoDataUrl', 'logoSize', 'companyName',
               'tagline', 'address', 'cityStatePin', 'phone', 'email', 'website',
@@ -695,7 +849,37 @@ service cloud.firestore {
             ])
           )
         );
-      allow delete: if isValidId(templateId) && (isAdmin() || (isVerifiedUser() && existing().managerId == request.auth.uid));
+      allow delete: if isValidId(templateId) && (isAdmin() || (isSignedIn() && existing().managerId == request.auth.uid));
+    }
+
+    match /complianceConfigs/{configId} {
+      allow get: if isValidId(configId) && (isAdmin() || (isSignedIn() && existing().managerId == request.auth.uid) || hasModuleAccess('compliance') || hasModuleAccess('finance') || hasModuleAccess('overview'));
+      allow list: if isSignedIn() && (isBootstrappedAdmin() || existing().managerId == request.auth.uid || hasModuleAccess('compliance') || hasModuleAccess('finance') || hasModuleAccess('overview'));
+      allow create: if isSignedIn() &&
+        isValidId(configId) &&
+        isValidComplianceConfig(incoming()) &&
+        incoming().id == configId &&
+        incoming().managerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || hasModuleAccess('compliance'));
+      allow update: if isSignedIn() &&
+        isValidId(configId) &&
+        isValidComplianceConfig(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().managerId == existing().managerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            (existing().managerId == request.auth.uid || hasModuleAccess('compliance')) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'gstEnabled', 'gstRatePct', 'gstMode', 'sacCode', 'tdsEnabled',
+              'defaultTdsOptionId', 'tdsOptions', 'incomeTaxRatePct',
+              'complianceItems', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(configId) && (isAdmin() || (isSignedIn() && existing().managerId == request.auth.uid));
     }
   }
 }
